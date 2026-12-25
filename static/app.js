@@ -1,0 +1,2420 @@
+let allFiles = [];
+let allDirs = [];
+let selectedFiles = [];
+let collapsedDirs = new Set();
+let initialCollapseApplied = false;
+let editingFiles = new Set();
+let readingModeFiles = new Set();
+const editDrafts = new Map();
+let pendingChanges = [];
+const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
+
+const _origFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if (url.startsWith('/api/') && (init.method || 'GET').toUpperCase() === 'POST') {
+    init = {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        'X-CodeDesk-Token': window.__CODE_DESK_TOKEN__ || '',
+      },
+    };
+  }
+  return _origFetch(input, init);
+};
+let messageHistory = [];
+let metaInfo = {
+  project: "",
+  root: "",
+  auto_test_enabled: false,
+  auto_test_cmd: "",
+  dev_server_cmd: "",
+  dev_server_url: "",
+  dev_server_auto_restart: false,
+  dev_server_running: false,
+};
+let lastRunCommand = "";
+let lastRunAction = null;
+let lastAiFeedbackText = "";
+let autoTestSeq = 0;
+let cmdActiveIndex = -1;
+let devLogPollTimer = null;
+let lastDevStatus = null;
+
+async function init() {
+  const res = await fetch('/api/meta');
+  metaInfo = await res.json();
+  document.title = `Side Coder - ${metaInfo.project}`;
+  document.getElementById('proj-name').textContent = metaInfo.project;
+  document.getElementById('proj-root').textContent = metaInfo.root;
+  applyI18n();
+  loadReadingModeFiles();
+  updateAutoTestBtn();
+  updateDevBtn({
+    running: Boolean(metaInfo.dev_server_running),
+    command: metaInfo.dev_server_cmd || '',
+    exit_code: null,
+  });
+  renderProtocolBox();
+  await refreshFiles();
+}
+
+function getViewModeStorageKey() {
+  return `code_desk_view_mode::${metaInfo.project || 'default'}`;
+}
+
+function applyViewMode(mode) {
+  const isReading = mode === 'reading';
+  document.body.classList.toggle('reading-mode', isReading);
+  const btn = document.getElementById('mode-btn');
+  if (btn) {
+    btn.classList.toggle('active', isReading);
+    btn.title = isReading ? t('tipViewModeReading') : t('tipViewModeCode');
+  }
+}
+
+function initViewMode() {
+  let saved = 'code';
+  try {
+    saved = localStorage.getItem(getViewModeStorageKey()) || 'code';
+  } catch (e) {}
+  applyViewMode(saved);
+}
+
+function toggleViewMode(targetMode = '') {
+  const currentIsReading = document.body.classList.contains('reading-mode');
+  let next = currentIsReading ? 'code' : 'reading';
+  if (targetMode === 'read' || targetMode === 'reading') next = 'reading';
+  else if (targetMode === 'code') next = 'code';
+  applyViewMode(next);
+  try {
+    localStorage.setItem(getViewModeStorageKey(), next);
+  } catch (e) {}
+  showToast(next === 'reading' ? t('modeSwitchedReading') : t('modeSwitchedCode'), 'info');
+}
+
+function isReadableTextFile(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return READING_EXTS.some(ext => lower.endsWith(ext));
+}
+
+function getReadingFilesStorageKey() {
+  return `code_desk_reading_files::${metaInfo.project || 'default'}`;
+}
+
+function loadReadingModeFiles() {
+  readingModeFiles = new Set();
+  try {
+    const raw = localStorage.getItem(getReadingFilesStorageKey());
+    const arr = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(arr)) arr.forEach(f => readingModeFiles.add(f));
+  } catch (e) {}
+}
+
+function saveReadingModeFiles() {
+  try {
+    localStorage.setItem(getReadingFilesStorageKey(), JSON.stringify(Array.from(readingModeFiles)));
+  } catch (e) {}
+}
+
+function updateAutoTestBtn() {
+  const enabled = Boolean(metaInfo.auto_test_enabled && metaInfo.auto_test_cmd);
+  const cb = document.getElementById('diff-auto-test-cb');
+  if (cb) cb.checked = enabled;
+  const cmdEl = document.getElementById('diff-auto-test-cmd');
+  if (cmdEl) {
+    cmdEl.textContent = metaInfo.auto_test_cmd ? `(${metaInfo.auto_test_cmd})` : t('noTestCmd');
+    cmdEl.title = metaInfo.auto_test_cmd || '';
+  }
+}
+
+async function onDiffAutoTestToggle(checked) {
+  if (checked && !metaInfo.auto_test_cmd) {
+    await configureAutoTest(true);
+    updateAutoTestBtn();
+    return;
+  }
+  await saveAutoTestConfig(checked, metaInfo.auto_test_cmd || '');
+}
+
+function buildAiTestFeedback(changedFiles, data) {
+  const filesStr = (changedFiles && changedFiles.length) ? changedFiles.join('、') : '(files)';
+  const cmd = data.command || metaInfo.auto_test_cmd || '';
+  if (data.ok) {
+    return t('feedbackPass', { files: filesStr, cmd });
+  }
+  const lines = String(data.output || '').replace(/\r\n/g, '\n').split('\n');
+  const tail = lines.slice(-40).join('\n').trim();
+  return t('feedbackFail', {
+    files: filesStr,
+    cmd,
+    code: data.returncode ?? 'ERR',
+    tail: tail || '(no output)',
+  });
+}
+
+async function copyAiFeedback() {
+  if (!lastAiFeedbackText) return;
+  try {
+    await navigator.clipboard.writeText(lastAiFeedbackText);
+    showToast(t('copiedForAi'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function saveAutoTestConfig(enabled, command) {
+  const res = await fetch('/api/auto-test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, command }),
+  });
+  const data = await res.json();
+  if (data.error) {
+    showToast(t('autoTestSaveFail', { err: data.error }), 'error');
+    return false;
+  }
+  metaInfo.auto_test_enabled = Boolean(data.auto_test_enabled);
+  metaInfo.auto_test_cmd = data.auto_test_cmd || '';
+  updateAutoTestBtn();
+  return true;
+}
+
+async function configureAutoTest(enableAfter = true) {
+  const defaultCmd = metaInfo.auto_test_cmd || lastRunCommand || 'python -m unittest discover -s tests -v';
+  const input = prompt(t('autoTestPrompt'), defaultCmd);
+  if (input === null) return;
+  const cmd = input.trim();
+  if (!cmd) {
+    if (await saveAutoTestConfig(false, '')) {
+      showToast(t('autoTestDisabled'), 'info');
+    }
+    return;
+  }
+  const nextEnabled = enableAfter ? true : Boolean(metaInfo.auto_test_enabled);
+  if (await saveAutoTestConfig(nextEnabled, cmd)) {
+    showToast(nextEnabled ? t('autoTestEnabled', { cmd }) : t('autoTestUpdated', { cmd }), 'success');
+  }
+}
+
+async function toggleAutoTest() {
+  if (metaInfo.auto_test_enabled) {
+    if (await saveAutoTestConfig(false, metaInfo.auto_test_cmd || '')) {
+      showToast(t('autoTestDisabled'), 'info');
+    }
+    return;
+  }
+  if (!metaInfo.auto_test_cmd) {
+    await configureAutoTest(true);
+    return;
+  }
+  if (await saveAutoTestConfig(true, metaInfo.auto_test_cmd)) {
+    showToast(t('autoTestEnabled', { cmd: metaInfo.auto_test_cmd }), 'success');
+  }
+}
+
+async function triggerAutoTestIfEnabled(changedFiles = []) {
+  const cmd = (metaInfo.auto_test_cmd || '').trim();
+  if (!metaInfo.auto_test_enabled || !cmd) return;
+  const seq = ++autoTestSeq;
+  lastRunCommand = cmd;
+  lastRunAction = { type: 'run', value: cmd };
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd }),
+    });
+    const data = await res.json();
+    if (seq !== autoTestSeq) return;
+    if (data.error) {
+      lastAiFeedbackText = buildAiTestFeedback(changedFiles, { ok: false, command: cmd, returncode: 'ERR', output: data.error });
+      showToast(t('autoTestExecFail', { err: data.error }), 'error', { label: t('runCopyAiBtn'), onClick: () => copyAiFeedback() }, { rerunCmd: cmd });
+      showRunCard({ state: 'fail', badge: 'ERR', title: cmd, meta: t('autoTestErrMeta'), output: data.error, showAiActions: true });
+      return;
+    }
+    const sec = (data.duration_ms / 1000).toFixed(2) + 's';
+    const truncTag = data.truncated ? t('tagTruncated') : '';
+    lastAiFeedbackText = buildAiTestFeedback(changedFiles, data);
+    let autoCopied = false;
+    try {
+      await navigator.clipboard.writeText(lastAiFeedbackText);
+      autoCopied = true;
+    } catch (e) {}
+    const copyTag = autoCopied ? t('tagCopied') : '';
+    const copyAction = autoCopied ? null : { label: t('runCopyAiBtn'), onClick: () => copyAiFeedback() };
+    if (data.ok) {
+      const card = document.getElementById('run-card');
+      if (card && card.classList.contains('fail')) {
+        closeRunCard();
+      }
+      showToast(t('autoTestPassToast', { sec, copyTag }), 'success', copyAction);
+    } else {
+      showToast(t('autoTestFailToast', { code: data.returncode, sec, copyTag }), 'error', copyAction, { rerunCmd: cmd });
+      showRunCard({
+        state: 'fail',
+        badge: `EXIT ${data.returncode}`,
+        title: data.command,
+        meta: t('autoTestFailMeta', { sec, truncTag }),
+        output: data.output,
+        showAiActions: true,
+        showCopyAi: !autoCopied,
+      });
+    }
+  } catch (e) {
+    if (seq !== autoTestSeq) return;
+    lastAiFeedbackText = buildAiTestFeedback(changedFiles, { ok: false, command: cmd, returncode: 'ERR', output: e.message });
+    showToast(t('autoTestReqErr', { err: e.message }), 'error', { label: t('runCopyAiBtn'), onClick: () => copyAiFeedback() }, { rerunCmd: cmd });
+    showRunCard({ state: 'fail', badge: 'ERR', title: cmd, meta: t('autoTestErrMeta'), output: e.message, showAiActions: true });
+  }
+}
+
+function getProtocolText() {
+  return t('protocolBody', { project: metaInfo.project });
+}
+
+function renderProtocolBox() {
+  document.getElementById('proto-body').textContent = getProtocolText();
+}
+
+function toggleProtocol() {
+  const el = document.getElementById('proto-body');
+  const btn = document.getElementById('proto-toggle-btn');
+  const collapsed = el.classList.toggle('collapsed');
+  btn.textContent = collapsed ? t('protoExpand') : t('protoCollapse');
+}
+
+async function copyProtocol() {
+  try {
+    await navigator.clipboard.writeText(getProtocolText());
+    showToast(t('protoCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+function buildAsciiTree(files, dirs) {
+  const root = buildFileTree(files, dirs);
+  const lines = [`${metaInfo.project || 'project'}/`];
+
+  function walk(node, prefix) {
+    const dirNames = Object.keys(node.dirs).sort((a, b) => a.localeCompare(b));
+    const fileItems = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+    const entries = [
+      ...dirNames.map(name => ({ type: 'dir', name, node: node.dirs[name] })),
+      ...fileItems.map(item => ({ type: 'file', name: item.name })),
+    ];
+    entries.forEach((entry, idx) => {
+      const isLast = idx === entries.length - 1;
+      const connector = isLast ? '└── ' : '├── ';
+      if (entry.type === 'dir') {
+        lines.push(`${prefix}${connector}${entry.name}/`);
+        walk(entry.node, prefix + (isLast ? '    ' : '│   '));
+      } else {
+        lines.push(`${prefix}${connector}${entry.name}`);
+      }
+    });
+  }
+
+  walk(root, '');
+  return lines.join('\n');
+}
+
+function renderProjectTree() {
+  const bodyEl = document.getElementById('project-tree-body');
+  const statsEl = document.getElementById('tree-stats');
+  if (!bodyEl) return;
+  bodyEl.textContent = buildAsciiTree(allFiles, allDirs);
+  if (statsEl) {
+    statsEl.textContent = t('treeStats', { files: allFiles.length, dirs: allDirs.length });
+  }
+}
+
+function toggleProjectTree() {
+  const listEl = document.getElementById('file-list');
+  const wrapEl = document.getElementById('aside-tree-wrap');
+  const btn = document.getElementById('aside-tree-btn');
+  if (!listEl || !wrapEl || !btn) return;
+  const showTree = wrapEl.style.display === 'none';
+  wrapEl.style.display = showTree ? 'flex' : 'none';
+  listEl.style.display = showTree ? 'none' : 'block';
+  btn.classList.toggle('active', showTree);
+}
+
+async function copyProjectTree() {
+  const el = document.getElementById('project-tree-body');
+  if (!el) return;
+  try {
+    await navigator.clipboard.writeText(el.textContent);
+    showToast(t('treeCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function refreshFiles() {
+  const res = await fetch('/api/files');
+  const data = await res.json();
+  allFiles = data.files || [];
+  allDirs = data.dirs || [];
+  if (!initialCollapseApplied) {
+    initialCollapseApplied = true;
+    if (allFiles.length > 100) {
+      allDirs.forEach(d => collapsedDirs.add(d));
+    }
+  }
+  renderFileList();
+  renderProjectTree();
+  await renderCodeView();
+}
+
+async function createEntry(type, baseDir = '') {
+  const label = type === 'dir' ? t('labelDir') : t('labelBlankFile');
+  const hint = baseDir ? t('createPromptIn', { dir: baseDir, label }) : t('createPromptRoot', { label });
+  const input = prompt(hint, '');
+  if (input === null) return;
+  const cleanName = input.trim().replace(/^[/\\]+/, '');
+  if (!cleanName) return;
+  const fullPath = baseDir ? `${baseDir}/${cleanName}` : cleanName;
+
+  const res = await fetch('/api/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type, path: fullPath })
+  });
+  const data = await res.json();
+  if (data.error) {
+    showToast(t('createFail', { err: data.error }), 'error');
+    return;
+  }
+  showToast(t('createOk', { label, path: data.path }), 'success');
+  if (baseDir) collapsedDirs.delete(baseDir);
+  if (type === 'file' && !selectedFiles.includes(data.path)) {
+    selectedFiles.push(data.path);
+  }
+  await refreshFiles();
+}
+
+async function renameEntry(oldPath, isDir) {
+  const label = isDir ? t('labelDir') : t('labelFile');
+  const input = prompt(t('renamePrompt', { label }), oldPath);
+  if (input === null) return;
+  const newPath = input.trim().replace(/^[/\\]+/, '').replace(/\\/g, '/');
+  if (!newPath || newPath === oldPath) return;
+
+  const res = await fetch('/api/rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_path: oldPath, new_path: newPath })
+  });
+  const data = await res.json();
+  if (data.error) {
+    showToast(t('renameFail', { err: data.error }), 'error');
+    return;
+  }
+  showToast(t('renameOk', { oldPath, newPath: data.new_path }), 'success');
+
+  if (isDir) {
+    const prefix = oldPath + '/';
+    const newPrefix = data.new_path + '/';
+    selectedFiles = selectedFiles.map(f => f.startsWith(prefix) ? newPrefix + f.slice(prefix.length) : f);
+  } else {
+    selectedFiles = selectedFiles.map(f => f === oldPath ? data.new_path : f);
+  }
+  await refreshFiles();
+}
+
+async function deleteEntry(targetPath, isDir) {
+  const label = isDir ? t('labelDirAll') : t('labelFile');
+  if (!confirm(t('deleteConfirm', { label, path: targetPath }))) {
+    return;
+  }
+
+  const res = await fetch('/api/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: targetPath })
+  });
+  const data = await res.json();
+  if (data.error) {
+    showToast(t('deleteFail', { err: data.error }), 'error');
+    return;
+  }
+  showToast(t('deleteOk', { path: targetPath }), 'success');
+
+  if (isDir) {
+    const prefix = targetPath + '/';
+    selectedFiles = selectedFiles.filter(f => f !== targetPath && !f.startsWith(prefix));
+  } else {
+    selectedFiles = selectedFiles.filter(f => f !== targetPath);
+  }
+  await refreshFiles();
+}
+
+function getFileIcon(filename) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.py')) return '🐍';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return '🌐';
+  if (lower.endsWith('.css')) return '🎨';
+  if (lower.endsWith('.js') || lower.endsWith('.ts')) return '📜';
+  if (lower.endsWith('.json') || lower.endsWith('.yaml') || lower.endsWith('.yml') || lower.endsWith('.toml')) return '⚙️';
+  if (lower.endsWith('.md') || lower.endsWith('.txt')) return '📝';
+  return '📄';
+}
+
+function buildFileTree(files, dirs) {
+  const root = { dirs: {}, files: [] };
+  for (const d of dirs) {
+    const parts = d.split('/');
+    let node = root;
+    for (const dirName of parts) {
+      if (!node.dirs[dirName]) {
+        node.dirs[dirName] = { dirs: {}, files: [] };
+      }
+      node = node.dirs[dirName];
+    }
+  }
+  for (const f of files) {
+    const parts = f.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const dirName = parts[i];
+      if (!node.dirs[dirName]) {
+        node.dirs[dirName] = { dirs: {}, files: [] };
+      }
+      node = node.dirs[dirName];
+    }
+    node.files.push({ name: parts[parts.length - 1], path: f });
+  }
+  return root;
+}
+
+function renderTreeNode(node, container, prefix, depth, forceExpand) {
+  const dirNames = Object.keys(node.dirs).sort((a, b) => a.localeCompare(b));
+  for (const dirName of dirNames) {
+    const dirPath = prefix ? `${prefix}/${dirName}` : dirName;
+    const isCollapsed = !forceExpand && collapsedDirs.has(dirPath);
+    const div = document.createElement('div');
+    div.className = 'folder-item';
+    div.style.paddingLeft = `${depth * 14 + 10}px`;
+    div.title = dirPath;
+
+    const arrow = document.createElement('span');
+    arrow.className = 'folder-arrow';
+    arrow.textContent = isCollapsed ? '▸' : '▾';
+
+    const icon = document.createElement('span');
+    icon.className = 'tree-icon';
+    icon.textContent = isCollapsed ? '📁' : '📂';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'folder-name';
+    nameSpan.textContent = dirName;
+
+    const actions = document.createElement('span');
+    actions.className = 'folder-actions';
+
+    const addFileBtn = document.createElement('button');
+    addFileBtn.className = 'icon-btn';
+    addFileBtn.title = t('tipNewFileIn', { dir: dirPath });
+    addFileBtn.textContent = '+📄';
+    addFileBtn.onclick = (e) => { e.stopPropagation(); createEntry('file', dirPath); };
+
+    const addDirBtn = document.createElement('button');
+    addDirBtn.className = 'icon-btn';
+    addDirBtn.title = t('tipNewDirIn', { dir: dirPath });
+    addDirBtn.textContent = '+📁';
+    addDirBtn.onclick = (e) => { e.stopPropagation(); createEntry('dir', dirPath); };
+
+    const renDirBtn = document.createElement('button');
+    renDirBtn.className = 'icon-btn';
+    renDirBtn.title = t('tipRename', { path: dirPath });
+    renDirBtn.textContent = '✏️';
+    renDirBtn.onclick = (e) => { e.stopPropagation(); renameEntry(dirPath, true); };
+
+    const delDirBtn = document.createElement('button');
+    delDirBtn.className = 'icon-btn del-btn';
+    delDirBtn.title = t('tipDelete', { path: dirPath });
+    delDirBtn.textContent = '🗑️';
+    delDirBtn.onclick = (e) => { e.stopPropagation(); deleteEntry(dirPath, true); };
+
+    actions.appendChild(addFileBtn);
+    actions.appendChild(addDirBtn);
+    actions.appendChild(renDirBtn);
+    actions.appendChild(delDirBtn);
+    div.appendChild(arrow);
+    div.appendChild(icon);
+    div.appendChild(nameSpan);
+    div.appendChild(actions);
+
+    div.onclick = () => {
+      if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
+      else collapsedDirs.add(dirPath);
+      renderFileList();
+    };
+    container.appendChild(div);
+    if (!isCollapsed) {
+      renderTreeNode(node.dirs[dirName], container, dirPath, depth + 1, forceExpand);
+    }
+  }
+
+  const sortedFiles = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+  for (const item of sortedFiles) {
+    const isSel = selectedFiles.includes(item.path);
+    const div = document.createElement('div');
+    div.className = 'file-item' + (isSel ? ' selected' : '');
+    div.style.paddingLeft = `${depth * 14 + 10}px`;
+    div.title = item.path;
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = isSel;
+    cb.style.pointerEvents = 'none';
+
+    const icon = document.createElement('span');
+    icon.className = 'tree-icon';
+    icon.textContent = getFileIcon(item.name);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'file-name';
+    nameSpan.textContent = item.name;
+
+    const actions = document.createElement('span');
+    actions.className = 'file-actions';
+
+    const renBtn = document.createElement('button');
+    renBtn.className = 'icon-btn';
+    renBtn.title = t('tipRename', { path: item.path });
+    renBtn.textContent = '✏️';
+    renBtn.onclick = (e) => { e.stopPropagation(); renameEntry(item.path, false); };
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'icon-btn del-btn';
+    delBtn.title = t('tipDelete', { path: item.path });
+    delBtn.textContent = '🗑️';
+    delBtn.onclick = (e) => { e.stopPropagation(); deleteEntry(item.path, false); };
+
+    actions.appendChild(renBtn);
+    actions.appendChild(delBtn);
+    div.appendChild(cb);
+    div.appendChild(icon);
+    div.appendChild(nameSpan);
+    div.appendChild(actions);
+
+    div.onclick = () => toggleFile(item.path);
+    container.appendChild(div);
+  }
+}
+
+function renderFileList() {
+  const kw = document.getElementById('filter-input').value.trim().toLowerCase();
+  const container = document.getElementById('file-list');
+  container.innerHTML = '';
+  const filteredFiles = kw ? allFiles.filter(f => f.toLowerCase().includes(kw)) : allFiles;
+  const filteredDirs = kw ? allDirs.filter(d => d.toLowerCase().includes(kw)) : allDirs;
+  if (!filteredFiles.length && !filteredDirs.length) {
+    container.innerHTML = `<div class="muted" style="padding:10px 12px;">${escapeHtml(t('noMatchFiles'))}</div>`;
+    return;
+  }
+  const tree = buildFileTree(filteredFiles, filteredDirs);
+  renderTreeNode(tree, container, '', 0, Boolean(kw));
+}
+
+function getUnsavedFiles() {
+  const dirty = new Set();
+  for (const [file] of editDrafts.entries()) {
+    dirty.add(file);
+  }
+  document.querySelectorAll('textarea.code-editor').forEach(ta => {
+    const f = ta.dataset.file || t('untitledFile');
+    if (ta.value !== (ta.dataset.orig ?? ta.defaultValue)) {
+      dirty.add(f);
+    }
+  });
+  return Array.from(dirty);
+}
+
+function confirmDiscardUnsaved(actionDesc = '') {
+  const dirty = getUnsavedFiles();
+  if (!dirty.length) return true;
+  return confirm(t('discardUnsavedConfirm', {
+    list: dirty.join('\n- '),
+    action: actionDesc || t('actionSwitchFile'),
+  }));
+}
+
+async function toggleFile(f) {
+  const isRemoving = selectedFiles.includes(f);
+  if (isRemoving && editDrafts.has(f)) {
+    if (!confirm(t('discardDraftConfirm', { file: f }))) return;
+    editDrafts.delete(f);
+  }
+  if (isRemoving) {
+    selectedFiles = selectedFiles.filter(x => x !== f);
+    editingFiles.delete(f);
+  } else {
+    selectedFiles.push(f);
+  }
+  renderFileList();
+  await renderCodeView();
+}
+
+async function clearSelection() {
+  if (!confirmDiscardUnsaved(t('actionClearSel'))) return;
+  selectedFiles = [];
+  editingFiles.clear();
+  editDrafts.clear();
+  renderFileList();
+  await renderCodeView();
+}
+
+async function renderCodeView() {
+  const view = document.getElementById('code-view');
+  const statsEl = document.getElementById('sel-stats');
+  if (!selectedFiles.length) {
+    statsEl.textContent = t('statsEmpty');
+    statsEl.className = 'stat-pill';
+    statsEl.title = '';
+    view.innerHTML = `<p class="muted">${escapeHtml(t('emptyCodeHint'))}</p>`;
+    return;
+  }
+  const parts = [];
+  let totalChars = 0;
+  for (const f of selectedFiles) {
+    let data;
+    try {
+      const res = await fetch('/api/file?path=' + encodeURIComponent(f));
+      data = await res.json();
+    } catch (e) {
+      data = { error: e.message || t('netReqFail') };
+    }
+    const content = data.error ? t('readErrTag', { err: data.error }) : data.content;
+    if (!data.error) totalChars += content.length;
+    const lineCount = content.split('\n').length;
+    const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
+    const canReadMode = !data.error && isReadableTextFile(f);
+    const isReading = canReadMode && readingModeFiles.has(f);
+    const readBtnHtml = canReadMode
+      ? `<button class="secondary btn-toggle-read" data-file="${escapeHtml(f)}" title="${escapeHtml(isReading ? t('tipToggleCode') : t('tipToggleReading'))}">${escapeHtml(isReading ? t('btnCodeMode') : t('btnReadingMode'))}</button>`
+      : '';
+    const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
+    const isEditing = !data.error && editingFiles.has(f);
+    if (isEditing) {
+      const draftObj = editDrafts.get(f);
+      const draftVal = draftObj ? draftObj.content : content;
+      const draftHash = draftObj ? draftObj.baseHash : (data.base_hash || '');
+      const editorRows = Math.min(Math.max(draftVal.split('\n').length + 2, 16), 45);
+      parts.push(`
+        <div class="${blockCls}" data-file="${escapeHtml(f)}">
+          <div class="code-header">
+            <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(t('editingTag'))}${draftObj ? escapeHtml(t('unsavedTag')) : ''}) ===</span>
+            <div class="code-header-actions">
+              ${readBtnHtml}
+              <button class="btn-save-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnSaveInline'))}</button>
+              <button class="secondary btn-cancel-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnCancel'))}</button>
+            </div>
+          </div>
+          <textarea class="code-editor" data-file="${escapeHtml(f)}" data-hash="${escapeHtml(draftHash)}" rows="${editorRows}" spellcheck="false">${escapeHtml(draftVal)}</textarea>
+        </div>
+      `);
+    } else {
+      const rendered = data.error
+        ? escapeHtml(content)
+        : highlightCode(f, content);
+      const editBtnHtml = data.error
+        ? ''
+        : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button></div>`;
+      parts.push(`
+        <div class="${blockCls}" data-file="${escapeHtml(f)}">
+          <div class="code-header">
+            <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(t('lineCountTag', { count: lineCount }))}) ===</span>
+            ${editBtnHtml}
+          </div>
+          <div class="code-wrap">
+            <pre class="code-gutter">${gutter}</pre>
+            <pre class="code-body">${rendered}</pre>
+          </div>
+        </div>
+      `);
+    }
+  }
+  const estTokens = Math.round(totalChars / 3.5);
+  const tokenLabel = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
+  statsEl.textContent = t('statsSelected', {
+    count: selectedFiles.length,
+    chars: totalChars.toLocaleString(),
+    tokens: tokenLabel,
+  });
+  if (totalChars >= 100000) {
+    statsEl.className = 'stat-pill stat-danger';
+    statsEl.title = t('statsTipDanger');
+  } else if (totalChars >= 50000) {
+    statsEl.className = 'stat-pill stat-warn';
+    statsEl.title = t('statsTipWarn');
+  } else {
+    statsEl.className = 'stat-pill';
+    statsEl.title = t('statsTipNormal');
+  }
+  view.innerHTML = parts.join('');
+  bindInlineEditEvents(view);
+}
+
+function bindInlineEditEvents(view) {
+  view.querySelectorAll('.btn-toggle-read').forEach(btn => {
+    btn.onclick = () => {
+      const f = btn.dataset.file;
+      const block = btn.closest('.code-block');
+      if (!block) return;
+      const nowReading = !readingModeFiles.has(f);
+      if (nowReading) readingModeFiles.add(f);
+      else readingModeFiles.delete(f);
+      saveReadingModeFiles();
+      block.classList.toggle('reading-mode', nowReading);
+      btn.textContent = nowReading ? t('btnCodeMode') : t('btnReadingMode');
+      btn.title = nowReading ? t('tipToggleCode') : t('tipToggleReading');
+    };
+  });
+
+  view.querySelectorAll('.btn-edit-inline').forEach(btn => {
+    btn.onclick = async () => {
+      editingFiles.add(btn.dataset.file);
+      await renderCodeView();
+      const ta = view.querySelector(`textarea.code-editor[data-file="${CSS.escape(btn.dataset.file)}"]`);
+      if (ta) ta.focus();
+    };
+  });
+
+  view.querySelectorAll('.btn-cancel-inline').forEach(btn => {
+    btn.onclick = async () => {
+      const f = btn.dataset.file;
+      if (editDrafts.has(f) && !confirm(t('discardCancelEditConfirm', { file: f }))) return;
+      editDrafts.delete(f);
+      editingFiles.delete(f);
+      await renderCodeView();
+    };
+  });
+
+  view.querySelectorAll('.btn-save-inline').forEach(btn => {
+    btn.onclick = () => saveInlineEdit(btn.dataset.file);
+  });
+
+  view.querySelectorAll('textarea.code-editor').forEach(ta => {
+    ta.addEventListener('input', () => {
+      const prev = editDrafts.get(ta.dataset.file);
+      const baseHash = prev ? prev.baseHash : (ta.dataset.hash || '');
+      editDrafts.set(ta.dataset.file, { content: ta.value, baseHash });
+    });
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveInlineEdit(ta.dataset.file);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const indent = ta.dataset.file.toLowerCase().endsWith('.py') ? '    ' : '  ';
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, start) + indent + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + indent.length;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  });
+}
+
+async function saveInlineEdit(filePath) {
+  const ta = document.querySelector(`textarea.code-editor[data-file="${CSS.escape(filePath)}"]`);
+  if (!ta) return;
+  const res = await fetch('/api/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      changes: [{ file: filePath, new_content: ta.value, base_hash: ta.dataset.hash ?? '' }]
+    })
+  });
+  const data = await res.json();
+  if (data.error) {
+    showToast(t('saveFail', { err: data.error }), 'error');
+    return;
+  }
+  showToast(t('saveOk', { path: filePath }), 'success');
+  editDrafts.delete(filePath);
+  editingFiles.delete(filePath);
+  await renderCodeView();
+  triggerAutoRestartIfEnabled();
+  triggerAutoTestIfEnabled([filePath]);
+}
+
+async function undoLastChange(force = false) {
+  if (!force && !confirm(t('undoConfirm'))) return;
+  const res = await fetch('/api/undo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ force }),
+  });
+  const data = await res.json();
+  if (data.error) {
+    if (!force && data.error.includes('Undo conflict')) {
+      if (confirm(t('undoConflictConfirm', { err: data.error }))) {
+        await undoLastChange(true);
+      }
+      return;
+    }
+    showToast(t('undoFail', { err: data.error }), 'error');
+    return;
+  }
+  showToast(t('undoOk', { id: data.backup_id, restored: data.restored.length, deleted: data.deleted.length }), 'success');
+  await refreshFiles();
+}
+
+function openPasteModal() {
+  const ta = document.getElementById('paste-text');
+  ta.value = '';
+  document.getElementById('paste-modal').classList.add('open');
+  ta.focus();
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+  if (id === 'dev-modal') stopDevLogPolling();
+}
+
+function showLoading(text) {
+  const mask = document.getElementById('loading-mask');
+  const label = document.getElementById('loading-text');
+  if (label && text) label.textContent = text;
+  if (mask) mask.classList.add('open');
+}
+
+function hideLoading() {
+  const mask = document.getElementById('loading-mask');
+  if (mask) mask.classList.remove('open');
+}
+
+async function submitPaste() {
+  const raw = document.getElementById('paste-text').value;
+  if (!raw.trim()) return;
+  closeModal('paste-modal');
+  if (await tryHandleSelectCommand(raw)) return;
+  await previewPatchText(raw);
+}
+
+async function previewPatchText(rawText) {
+  showLoading(t('loadingPreview'));
+  let data;
+  try {
+    const res = await fetch('/api/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw_text: rawText })
+    });
+    data = await res.json();
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message || t('netReqFail') }), 'error');
+    return;
+  } finally {
+    hideLoading();
+  }
+  const body = document.getElementById('diff-body');
+  pendingChanges = [];
+
+  if (data.error) {
+    window.__LAST_PATCH_FIX_PROMPT__ = t('patchParseFixPrompt', { err: data.error });
+    body.innerHTML = `
+      <div class="err-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <span>${escapeHtml(t('patchParseFail', { err: data.error }))}</span>
+        <button class="secondary" style="white-space:nowrap;" onclick="copyPatchFixPrompt()">${escapeHtml(t('btnCopyFixPrompt'))}</button>
+      </div>`;
+    document.getElementById('apply-btn').disabled = true;
+    document.getElementById('diff-modal').classList.add('open');
+    return;
+  }
+
+  let html = '';
+  let hasError = false;
+  const failedLines = [];
+  if (data.project_warning) {
+    html += `<div class="warn-box">⚠️ ${escapeHtml(data.project_warning)}</div>`;
+  }
+
+  for (const item of data.items) {
+    if (!item.ok) {
+      hasError = true;
+      failedLines.push(`- ${item.file}：${item.error}`);
+      html += `<div class="err-box"><strong>${escapeHtml(item.file)}</strong>：${escapeHtml(item.error)}</div>`;
+      continue;
+    }
+    pendingChanges.push({ file: item.file, mode: item.mode, new_content: item.new_content, base_hash: item.base_hash });
+    const diffHtml = item.diff.length
+      ? item.diff.map(line => {
+          let cls = 'diff-line';
+          if (line.startsWith('+') && !line.startsWith('+++')) cls += ' diff-add';
+          else if (line.startsWith('-') && !line.startsWith('---')) cls += ' diff-del';
+          else if (line.startsWith('@@')) cls += ' diff-hunk';
+          return `<div class="${cls}">${escapeHtml(line)}</div>`;
+        }).join('')
+      : `<div class="diff-line muted">${escapeHtml(t('diffNoChange'))}</div>`;
+
+    const warnHtml = (item.warnings && item.warnings.length)
+      ? `<div class="warn-box" style="margin:8px; border-radius:4px;">${escapeHtml(t('diffIntegrityWarn'))}<br>${item.warnings.map(w => '- ' + escapeHtml(w)).join('<br>')}</div>`
+      : '';
+    html += `
+      <div class="diff-card">
+        <div class="diff-card-head">
+          <span>${escapeHtml(item.file)} ${item.mode === 'DELETE' ? escapeHtml(t('diffTagDelete')) : (item.is_new_file ? escapeHtml(t('diffTagNew')) : '')}</span>
+          <span class="muted">${item.mode}</span>
+        </div>
+        ${warnHtml}
+        <div class="diff-pre">${diffHtml}</div>
+      </div>
+    `;
+  }
+
+  if (hasError) {
+    window.__LAST_PATCH_FIX_PROMPT__ = t('patchMatchFixPrompt', { list: failedLines.join('\n') });
+    html = `
+      <div class="warn-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <span>${escapeHtml(t('patchMatchBlocked'))}</span>
+        <button class="secondary" style="white-space:nowrap;" onclick="copyPatchFixPrompt()">${escapeHtml(t('btnCopyFixPrompt'))}</button>
+      </div>` + html;
+  }
+  body.innerHTML = html;
+  updateAutoTestBtn();
+  document.getElementById('apply-btn').disabled = hasError || pendingChanges.length === 0;
+  document.getElementById('diff-modal').classList.add('open');
+}
+
+async function copyPatchFixPrompt() {
+  const promptText = window.__LAST_PATCH_FIX_PROMPT__ || '';
+  if (!promptText) return;
+  try {
+    await navigator.clipboard.writeText(promptText);
+    showToast(t('fixPromptCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function applyChanges() {
+  if (!pendingChanges.length) return;
+  showLoading(t('loadingApply'));
+  let data;
+  try {
+    const res = await fetch('/api/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ changes: pendingChanges })
+    });
+    data = await res.json();
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message || t('netReqFail') }), 'error');
+    return;
+  } finally {
+    hideLoading();
+  }
+  if (data.error) {
+    showToast(t('writeFail', { err: data.error }), 'error');
+    return;
+  }
+  const willAutoTest = Boolean(metaInfo.auto_test_enabled && (metaInfo.auto_test_cmd || '').trim());
+  const shortCmd = lastRunCommand.length > 26 ? lastRunCommand.slice(0, 26) + '…' : lastRunCommand;
+  const runAction = (!willAutoTest && lastRunCommand)
+    ? {
+        label: t('rerunBtnLabel', { cmd: shortCmd }),
+        onClick: () => executeProjectRun(lastRunCommand),
+      }
+    : null;
+  const deletedList = data.deleted || [];
+  if (deletedList.length) {
+    selectedFiles = selectedFiles.filter(f => !deletedList.some(d => f === d || f.startsWith(d + '/')));
+  }
+  const summaryParts = [];
+  if ((data.written || []).length) summaryParts.push(t('summaryWritten', { count: data.written.length }));
+  if (deletedList.length) summaryParts.push(t('summaryDeleted', { count: deletedList.length }));
+  const changedFiles = [...(data.written || []), ...deletedList];
+  showToast(t('applyDoneToast', { summary: summaryParts.join(', ') || t('summaryNoChange'), backup: data.backup_dir }), 'success', runAction);
+  closeModal('diff-modal');
+  await refreshFiles();
+  triggerAutoRestartIfEnabled();
+  triggerAutoTestIfEnabled(changedFiles);
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+const PY_KEYWORDS = new Set([
+  'False','None','True','and','as','assert','async','await','break','class',
+  'continue','def','del','elif','else','except','finally','for','from',
+  'global','if','import','in','is','lambda','nonlocal','not','or','pass',
+  'raise','return','try','while','with','yield'
+]);
+const PY_BUILTINS = new Set([
+  'print','len','range','int','str','float','list','dict','set','tuple',
+  'bool','open','enumerate','zip','map','filter','sorted','isinstance',
+  'Exception','ValueError','FileNotFoundError','OSError','SystemExit','self'
+]);
+
+function highlightPython(code) {
+  const tokenRe = /([rRbBuUfF]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))|(#[^\n]*)|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)|([<>&])/g;
+  return code.replace(tokenRe, (m, str, com, dec, num, ident, htmlChar) => {
+    if (str) return `<span class="tok-str">${escapeHtml(str)}</span>`;
+    if (com) return `<span class="tok-com">${escapeHtml(com)}</span>`;
+    if (dec) return `<span class="tok-dec">${escapeHtml(dec)}</span>`;
+    if (num) return `<span class="tok-num">${num}</span>`;
+    if (ident) {
+      if (PY_KEYWORDS.has(ident)) return `<span class="tok-kw">${ident}</span>`;
+      if (PY_BUILTINS.has(ident)) return `<span class="tok-bi">${ident}</span>`;
+      return ident;
+    }
+    if (htmlChar) return escapeHtml(htmlChar);
+    return m;
+  });
+}
+
+const JS_KEYWORDS = new Set([
+  'async','await','break','case','catch','class','const','continue','debugger',
+  'default','delete','do','else','export','extends','false','finally','for',
+  'from','function','if','import','in','instanceof','let','new','null','of',
+  'return','static','super','switch','this','throw','true','try','typeof',
+  'undefined','var','void','while','with','yield'
+]);
+const JS_BUILTINS = new Set([
+  'Array','Boolean','Date','Error','JSON','Map','Math','Number','Object',
+  'Promise','RegExp','Set','String','console','document','fetch','window',
+  'alert','confirm','prompt','setTimeout','setInterval','encodeURIComponent'
+]);
+
+function highlightJS(code) {
+  const tokenRe = /(`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_$][\w$]*\b)|([<>&])/g;
+  return code.replace(tokenRe, (m, str, com, num, ident, htmlChar) => {
+    if (str) return `<span class="tok-str">${escapeHtml(str)}</span>`;
+    if (com) return `<span class="tok-com">${escapeHtml(com)}</span>`;
+    if (num) return `<span class="tok-num">${num}</span>`;
+    if (ident) {
+      if (JS_KEYWORDS.has(ident)) return `<span class="tok-kw">${ident}</span>`;
+      if (JS_BUILTINS.has(ident)) return `<span class="tok-bi">${ident}</span>`;
+      return ident;
+    }
+    if (htmlChar) return escapeHtml(htmlChar);
+    return m;
+  });
+}
+
+function highlightJSON(code) {
+  const tokenRe = /("(?:\\.|[^"\\\n])*")(\s*:)|("(?:\\.|[^"\\\n])*")|(\b(?:true|false|null)\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([<>&])/g;
+  return code.replace(tokenRe, (m, key, colon, str, kw, num, htmlChar) => {
+    if (key) return `<span class="tok-attr">${escapeHtml(key)}</span>${colon}`;
+    if (str) return `<span class="tok-str">${escapeHtml(str)}</span>`;
+    if (kw) return `<span class="tok-tag">${kw}</span>`;
+    if (num) return `<span class="tok-num">${num}</span>`;
+    if (htmlChar) return escapeHtml(htmlChar);
+    return m;
+  });
+}
+
+function highlightCSS(code) {
+  const tokenRe = /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(@[A-Za-z-]+)|([A-Za-z-]+)(\s*:)|(#[0-9a-fA-F]{3,8}\b|\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s|ms|deg)?\b)|([<>&])/g;
+  return code.replace(tokenRe, (m, com, str, atRule, prop, colon, num, htmlChar) => {
+    if (com) return `<span class="tok-com">${escapeHtml(com)}</span>`;
+    if (str) return `<span class="tok-str">${escapeHtml(str)}</span>`;
+    if (atRule) return `<span class="tok-kw">${escapeHtml(atRule)}</span>`;
+    if (prop) return `<span class="tok-attr">${escapeHtml(prop)}</span>${colon}`;
+    if (num) return `<span class="tok-num">${escapeHtml(num)}</span>`;
+    if (htmlChar) return escapeHtml(htmlChar);
+    return m;
+  });
+}
+
+function highlightHTML(code) {
+  const tokenRe = /(<!--[\s\S]*?-->)|(<!DOCTYPE[^>]*>)|(<\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[^>]*)?\/?>)|([<>&])/gi;
+  return code.replace(tokenRe, (m, com, doctype, tag, htmlChar) => {
+    if (com) return `<span class="tok-com">${escapeHtml(com)}</span>`;
+    if (doctype) return `<span class="tok-dec">${escapeHtml(doctype)}</span>`;
+    if (tag) {
+      return tag.replace(
+        /(<\/?)([A-Za-z][A-Za-z0-9-]*)|(\s+)([A-Za-z_:][\w:.-]*)(=?)("(?:\\.|[^"])*"|'(?:\\.|[^'])*')?|(\/?>)/g,
+        (tm, open, name, sp, attr, eq, val, close) => {
+          if (open) return `${escapeHtml(open)}<span class="tok-tag">${escapeHtml(name)}</span>`;
+          if (attr) {
+            const valHtml = val ? `<span class="tok-str">${escapeHtml(val)}</span>` : '';
+            return `${sp}<span class="tok-attr">${escapeHtml(attr)}</span>${eq || ''}${valHtml}`;
+          }
+          if (close) return escapeHtml(close);
+          return escapeHtml(tm);
+        }
+      );
+    }
+    if (htmlChar) return escapeHtml(htmlChar);
+    return m;
+  });
+}
+
+function highlightCode(filename, code) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.py')) return highlightPython(code);
+  if (lower.endsWith('.js') || lower.endsWith('.ts') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return highlightJS(code);
+  if (lower.endsWith('.json')) return highlightJSON(code);
+  if (lower.endsWith('.css')) return highlightCSS(code);
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return highlightHTML(code);
+  return escapeHtml(code);
+}
+
+async function stopServer() {
+  if (!confirm(t('stopConfirm', { project: metaInfo.project }))) return;
+  try {
+    await fetch('/api/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+  } catch (e) {
+    // 服务退出瞬间中断连接属正常现象
+  }
+  document.body.innerHTML = `
+    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; gap:12px; color:#cccccc;">
+      <h2 style="margin:0; color:#f48771;">${escapeHtml(t('stoppedTitle'))}</h2>
+      <div class="muted">${escapeHtml(t('stoppedDesc', { project: metaInfo.project }))}</div>
+    </div>
+  `;
+}
+
+function showToast(message, type = 'info', action = null, extra = null) {
+  const timeStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  messageHistory.unshift({
+    time: timeStr,
+    type,
+    message,
+    rerunCmd: (extra && extra.rerunCmd) ? extra.rerunCmd : '',
+  });
+  if (messageHistory.length > 50) messageHistory.pop();
+  updateMsgBadge();
+
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+
+  const contentWrap = document.createElement('div');
+  contentWrap.style.cssText = 'display:flex; flex-direction:column; gap:6px; flex:1; min-width:0;';
+
+  const textSpan = document.createElement('span');
+  textSpan.style.wordBreak = 'break-word';
+  textSpan.textContent = message;
+  contentWrap.appendChild(textSpan);
+
+  if (action && action.label && typeof action.onClick === 'function') {
+    const actBtn = document.createElement('button');
+    actBtn.className = 'secondary';
+    actBtn.style.cssText = 'padding:2px 8px; font-size:12px; align-self:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+    actBtn.textContent = action.label;
+    actBtn.onclick = () => {
+      toast.remove();
+      action.onClick();
+    };
+    contentWrap.appendChild(actBtn);
+  }
+
+  toast.appendChild(contentWrap);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'toast-close';
+  closeBtn.textContent = '×';
+  closeBtn.onclick = () => toast.remove();
+
+  toast.appendChild(closeBtn);
+  container.appendChild(toast);
+
+  const duration = action ? 8000 : (type === 'error' ? 6000 : 3500);
+  let timer = setTimeout(() => toast.remove(), duration);
+  toast.addEventListener('mouseenter', () => clearTimeout(timer));
+  toast.addEventListener('mouseleave', () => {
+    timer = setTimeout(() => toast.remove(), 2000);
+  });
+}
+
+function updateMsgBadge() {
+  const btn = document.getElementById('msg-btn');
+  if (!btn) return;
+  btn.textContent = messageHistory.length ? `🔔 ${messageHistory.length}` : '🔔';
+}
+
+function openMsgModal() {
+  const list = document.getElementById('msg-list');
+  if (!messageHistory.length) {
+    list.innerHTML = `<div class="muted" style="padding:12px 0;">${escapeHtml(t('msgEmpty'))}</div>`;
+  } else {
+    list.innerHTML = messageHistory.map((m, idx) => {
+      const shortCmd = m.rerunCmd
+        ? (m.rerunCmd.length > 28 ? m.rerunCmd.slice(0, 28) + '…' : m.rerunCmd)
+        : '';
+      const rerunBtn = m.rerunCmd
+        ? `<button class="secondary msg-rerun-btn" data-idx="${idx}" style="margin-left:auto; padding:1px 8px; font-size:12px;">${escapeHtml(t('rerunBtnLabel', { cmd: shortCmd }))}</button>`
+        : '';
+      return `
+      <div class="msg-item">
+        <div class="msg-meta"><span class="msg-dot ${m.type}"></span><span>${escapeHtml(m.time)}</span>${rerunBtn}</div>
+        <div>${escapeHtml(m.message)}</div>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.msg-rerun-btn').forEach(btn => {
+      btn.onclick = () => {
+        const item = messageHistory[Number(btn.dataset.idx)];
+        if (!item || !item.rerunCmd) return;
+        closeModal('msg-modal');
+        executeProjectRun(item.rerunCmd);
+      };
+    });
+  }
+  document.getElementById('msg-modal').classList.add('open');
+}
+
+function clearMessages() {
+  messageHistory = [];
+  updateMsgBadge();
+  openMsgModal();
+}
+
+async function openGitModal() {
+  const modal = document.getElementById('git-modal');
+  const metaEl = document.getElementById('git-meta');
+  const boxEl = document.getElementById('git-status-box');
+  const inputEl = document.getElementById('git-msg-input');
+  const commitBtn = document.getElementById('git-commit-btn');
+  const pushBtn = document.getElementById('git-push-btn');
+
+  metaEl.textContent = t('gitLoading');
+  boxEl.textContent = '';
+  inputEl.value = '';
+  inputEl.disabled = true;
+  commitBtn.disabled = true;
+  pushBtn.disabled = true;
+  modal.classList.add('open');
+
+  try {
+    const res = await fetch('/api/git/status');
+    const data = await res.json();
+    if (data.error) {
+      metaEl.textContent = t('readFail', { err: data.error });
+      return;
+    }
+    if (!data.is_repo) {
+      metaEl.textContent = data.message || t('gitNotRepo');
+      boxEl.textContent = t('gitNotRepoHint');
+      return;
+    }
+
+    window.__LAST_GIT_REMOTE_URL__ = data.remote_url || '';
+    const remoteTag = data.has_remote
+      ? `<span class="muted">${escapeHtml(t('gitRemoteLabel', { remotes: data.remotes.join(', ') }))}</span>`
+      : `<span class="muted">${escapeHtml(t('gitNoRemote'))}</span>`;
+    const remoteBtnLabel = data.has_remote ? t('gitBtnEditRemote') : t('gitBtnBindRemote');
+    const detailParts = [];
+    if (data.remote_url) detailParts.push('🔗 ' + escapeHtml(data.remote_url));
+    const author = [data.user_name, data.user_email ? '<' + data.user_email + '>' : ''].filter(Boolean).join(' ');
+    if (author) detailParts.push('👤 ' + escapeHtml(author));
+    const detailRow = detailParts.length
+      ? '<div class="muted" style="width:100%; font-family:Consolas,monospace; font-size:12px; word-break:break-all; margin-top:2px;">' + detailParts.join(' &nbsp;·&nbsp; ') + '</div>'
+      : '';
+    metaEl.innerHTML =
+      '<span class="git-branch">⎇ ' + escapeHtml(data.branch) + '</span>' +
+      remoteTag +
+      '<button class="secondary" style="padding:2px 8px; font-size:12px; margin-left:auto;" onclick="configureGitRemote()">' + escapeHtml(remoteBtnLabel) + '</button>' +
+      detailRow;
+
+    const items = data.items || [];
+    if (items.length) {
+      boxEl.innerHTML = items.map(it => {
+        const displayPath = it.old_path ? `${it.old_path} → ${it.path}` : it.path;
+        return `
+        <label class="git-file-row">
+          <input type="checkbox" class="git-file-cb" value="${escapeHtml(it.path)}" data-old-path="${escapeHtml(it.old_path || '')}" checked />
+          <span style="color:#58a6ff; min-width:22px; font-weight:600;">${escapeHtml(it.status)}</span>
+          <span>${escapeHtml(displayPath)}</span>
+        </label>
+      `;
+      }).join('');
+      inputEl.disabled = false;
+      commitBtn.disabled = false;
+      pushBtn.disabled = !data.has_remote;
+      inputEl.focus();
+    } else {
+      boxEl.textContent = t('gitCleanTree');
+      inputEl.disabled = true;
+      commitBtn.disabled = true;
+      pushBtn.disabled = !data.has_remote;
+    }
+  } catch (e) {
+    metaEl.textContent = t('reqErr', { err: e.message });
+  }
+}
+
+async function configureGitRemote() {
+  const input = prompt(t('gitRemotePrompt'), window.__LAST_GIT_REMOTE_URL__ || '');
+  if (input === null) return;
+  const url = input.trim();
+  if (!url) return;
+  try {
+    const res = await fetch('/api/git/remote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, name: 'origin' }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('gitErrToast', { err: data.error }), 'error');
+      return;
+    }
+    showToast(t('gitRemoteSaved', { name: data.name || 'origin' }), 'success');
+    await openGitModal();
+  } catch (e) {
+    showToast(t('gitErrToast', { err: e.message }), 'error');
+  }
+}
+
+async function submitGitAction(shouldPush) {
+  const inputEl = document.getElementById('git-msg-input');
+  const commitBtn = document.getElementById('git-commit-btn');
+  const pushBtn = document.getElementById('git-push-btn');
+  const message = inputEl.value.trim();
+
+  const checkedFiles = [];
+  document.querySelectorAll('#git-status-box .git-file-cb:checked').forEach(cb => {
+    if (cb.dataset.oldPath) checkedFiles.push(cb.dataset.oldPath);
+    if (cb.value) checkedFiles.push(cb.value);
+  });
+
+  if (checkedFiles.length && !message) {
+    showToast(t('gitMsgRequired'), 'warn');
+    inputEl.focus();
+    return;
+  }
+  if (!checkedFiles.length && !shouldPush) {
+    showToast(t('gitFilesRequired'), 'warn');
+    return;
+  }
+
+  commitBtn.disabled = true;
+  pushBtn.disabled = true;
+  const origText = shouldPush ? pushBtn.textContent : commitBtn.textContent;
+  if (shouldPush) pushBtn.textContent = t('gitPushing');
+  else commitBtn.textContent = t('gitCommitting');
+
+  try {
+    const res = await fetch('/api/git/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, push: shouldPush, files: checkedFiles }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(data.error, 'error');
+      await openGitModal();
+      return;
+    }
+    const actionLabel = data.pushed
+      ? (data.committed ? t('gitActCommitPush') : t('gitActPushOnly'))
+      : t('gitActCommitOnly');
+    showToast(t('gitDoneToast', { action: actionLabel, branch: data.branch }), 'success');
+    closeModal('git-modal');
+  } catch (e) {
+    showToast(t('gitErrToast', { err: e.message }), 'error');
+  } finally {
+    if (shouldPush) pushBtn.textContent = origText;
+    else commitBtn.textContent = origText;
+  }
+}
+
+async function tryHandleSelectCommand(rawText) {
+  if (/^FILE:\s*.+/m.test(rawText)) return false;
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  let mode = '';
+  let startIdx = -1;
+  let projWarn = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const projMatch = trimmed.match(/^PROJECT:\s*(.+)$/i);
+    if (projMatch) {
+      const targetProj = projMatch[1].trim();
+      if (targetProj && metaInfo.project && targetProj !== metaInfo.project) {
+        projWarn = t('selectProjMismatch', { target: targetProj, current: metaInfo.project });
+      }
+      continue;
+    }
+    const selMatch = trimmed.match(/^(SELECT_ADD|SELECT):(.*)$/i);
+    if (selMatch) {
+      mode = selMatch[1].toUpperCase();
+      startIdx = i;
+      break;
+    }
+  }
+  if (!mode) return false;
+
+  const candidates = [];
+  const firstTail = lines[startIdx].trim().replace(/^(SELECT_ADD|SELECT):/i, '').trim();
+  if (firstTail && !firstTail.startsWith('（') && !firstTail.startsWith('(')) {
+    candidates.push(firstTail);
+  }
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('```')) break;
+    const cleaned = trimmed
+      .replace(/^[-*•]\s+/, '')
+      .replace(/^['"`]|['"`]$/g, '')
+      .replace(/\\/g, '/')
+      .replace(/^\.?\//, '');
+    if (cleaned) candidates.push(cleaned);
+  }
+
+  const allSet = new Set(allFiles);
+  const matched = [];
+  const missing = [];
+  for (const p of candidates) {
+    if (allSet.has(p)) {
+      if (!matched.includes(p)) matched.push(p);
+    } else {
+      missing.push(p);
+    }
+  }
+
+  if (!matched.length) {
+    showToast(
+      t('selectNotFound', { missing: missing.length ? ': ' + missing.join(', ') : '' }),
+      'warn'
+    );
+    return true;
+  }
+
+  if (!confirmDiscardUnsaved(t('actionAutoSelect'))) return true;
+
+  if (mode === 'SELECT') {
+    selectedFiles = [...matched];
+    editingFiles.clear();
+    editDrafts.clear();
+  } else {
+    for (const f of matched) {
+      if (!selectedFiles.includes(f)) selectedFiles.push(f);
+    }
+  }
+
+  // 自动展开所选文件所在的折叠目录
+  for (const f of matched) {
+    const parts = f.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      collapsedDirs.delete(parts.slice(0, i).join('/'));
+    }
+  }
+
+  renderFileList();
+  showLoading(t('loadingSelect'));
+  try {
+    await renderCodeView();
+  } finally {
+    hideLoading();
+  }
+
+  const msgs = [t('selectDone', { count: matched.length })];
+  if (projWarn) msgs.push(projWarn);
+  if (missing.length) msgs.push(t('selectMissing', { list: missing.join(', ') }));
+  showToast(msgs.join('\n'), missing.length || projWarn ? 'warn' : 'success');
+  return true;
+}
+
+async function previewFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text || !text.trim()) {
+      showToast(t('clipboardEmpty'), 'warn');
+      return;
+    }
+    if (await tryHandleSelectCommand(text)) return;
+    await previewPatchText(text);
+  } catch (e) {
+    openPasteModal();
+  }
+}
+
+document.addEventListener('paste', (e) => {
+  const active = document.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
+    return;
+  }
+  const pasteModal = document.getElementById('paste-modal');
+  if (pasteModal && pasteModal.classList.contains('open')) {
+    return;
+  }
+  const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+  if (!/^(?:FILE|SELECT|SELECT_ADD):/m.test(text)) {
+    return;
+  }
+  e.preventDefault();
+  tryHandleSelectCommand(text).then(handled => {
+    if (!handled) previewPatchText(text);
+  });
+});
+
+function getSnapStorageKey() {
+  return `code_desk_snaps::${metaInfo.project || 'default'}`;
+}
+
+function loadSnapshots() {
+  try {
+    const raw = localStorage.getItem(getSnapStorageKey());
+    const data = raw ? JSON.parse(raw) : {};
+    return data && typeof data === 'object' ? data : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveSnapshots(snaps) {
+  localStorage.setItem(getSnapStorageKey(), JSON.stringify(snaps));
+}
+
+function renderSnapshotsList() {
+  const snaps = loadSnapshots();
+  const names = Object.keys(snaps).sort((a, b) => a.localeCompare(b));
+  if (!names.length) {
+    return `<div class="muted" style="padding:8px 10px;">${t('snapsEmptyHtml')}</div>`;
+  }
+  return names.map(name => {
+    const files = Array.isArray(snaps[name]) ? snaps[name] : [];
+    return `
+      <div class="cmd-proj">
+        <div class="cmd-proj-top" style="justify-content:space-between;">
+          <div>
+            <span class="cmd-key">${escapeHtml(name)}</span>
+            <span class="muted" style="margin-left:6px;">${escapeHtml(t('snapsFileCount', { count: files.length }))}</span>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="loadSnapshotByName('${escapeHtml(name).replace(/'/g, "\\'")}')">${escapeHtml(t('btnLoad'))}</button>
+            <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="deleteSnapshotByName('${escapeHtml(name).replace(/'/g, "\\'")}')">${escapeHtml(t('btnDelete'))}</button>
+          </div>
+        </div>
+        <div class="muted">${escapeHtml(files.join(', '))}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function loadSnapshotByName(name) {
+  const snaps = loadSnapshots();
+  const files = snaps[name];
+  if (!Array.isArray(files)) {
+    showToast(t('snapNotFound', { name }), 'warn');
+    return;
+  }
+  if (!confirmDiscardUnsaved(t('snapDiscardAction', { name }))) return;
+  const allSet = new Set(allFiles);
+  const valid = files.filter(f => allSet.has(f));
+  selectedFiles = [...valid];
+  editingFiles.clear();
+  editDrafts.clear();
+  for (const f of valid) {
+    const segs = f.split('/');
+    for (let i = 1; i < segs.length; i++) {
+      collapsedDirs.delete(segs.slice(0, i).join('/'));
+    }
+  }
+  renderFileList();
+  await renderCodeView();
+  closeModal('cmd-modal');
+  showToast(t('snapLoaded', { name, count: valid.length }), 'success');
+}
+
+function deleteSnapshotByName(name) {
+  const snaps = loadSnapshots();
+  if (!(name in snaps)) return;
+  delete snaps[name];
+  saveSnapshots(snaps);
+  const out = document.getElementById('cmd-output');
+  if (out) out.innerHTML = renderSnapshotsList();
+  showToast(t('snapDeleted', { name }), 'info');
+}
+
+async function removeProjectFromList(name) {
+  if (!confirm(t('projRemoveConfirm', { name }))) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/projects/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('projRemoveFail', { err: data.error }), 'error');
+      return;
+    }
+    showToast(t('projRemoved', { name }), 'info');
+    await runCmdPalette('/list');
+  } catch (e) {
+    showToast(t('projRemoveReqErr', { err: e.message }), 'error');
+  }
+}
+
+async function restoreTrashById(id, pathName) {
+  try {
+    const res = await fetch('/api/trash/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('trashRestoreFail', { err: data.error }), 'error');
+      return;
+    }
+    showToast(t('trashRestored', { path: data.restored || pathName }), 'success');
+    await refreshFiles();
+    await runCmdPalette('/trash');
+  } catch (e) {
+    showToast(t('trashRestoreReqErr', { err: e.message }), 'error');
+  }
+}
+
+async function emptyTrashAction(id = '') {
+  const msg = id ? t('trashEmptyOneConfirm') : t('trashEmptyAllConfirm');
+  if (!confirm(msg)) return;
+  try {
+    const res = await fetch('/api/trash/empty', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(id ? { id } : {}),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    showToast(id ? t('trashDeletedOne') : t('trashEmptied', { count: data.removed }), 'info');
+    await runCmdPalette('/trash');
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+function showRunCard({ state, badge, title, meta, output, showAiActions = false, showCopyAi = null }) {
+  const card = document.getElementById('run-card');
+  const badgeEl = document.getElementById('run-badge');
+  const titleEl = document.getElementById('run-title');
+  const metaEl = document.getElementById('run-meta');
+  const bodyEl = document.getElementById('run-body');
+  if (!card) return;
+  card.className = 'run-card' + (state ? ' ' + state : '');
+  badgeEl.textContent = badge;
+  titleEl.textContent = title;
+  metaEl.textContent = meta || '';
+  bodyEl.textContent = output || '';
+  const copyAiBtn = document.getElementById('run-copy-ai-btn');
+  const shouldShowCopyAi = showCopyAi !== null ? showCopyAi : showAiActions;
+  if (copyAiBtn) copyAiBtn.style.display = shouldShowCopyAi ? 'inline-block' : 'none';
+  const undoBtn = document.getElementById('run-undo-btn');
+  if (undoBtn) undoBtn.style.display = (showAiActions && state === 'fail') ? 'inline-block' : 'none';
+  card.style.display = 'block';
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeRunCard() {
+  const card = document.getElementById('run-card');
+  if (!card) return;
+  card.style.display = 'none';
+  card.className = 'run-card';
+  ['run-badge', 'run-title', 'run-meta', 'run-body'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
+  });
+}
+
+async function copyRunOutput() {
+  const bodyEl = document.getElementById('run-body');
+  if (!bodyEl) return;
+  try {
+    await navigator.clipboard.writeText(bodyEl.textContent);
+    showToast(t('runCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function executeProjectRun(cmd) {
+  lastRunCommand = cmd;
+  lastRunAction = { type: 'run', value: cmd };
+  showRunCard({
+    state: '',
+    badge: 'RUN',
+    title: cmd,
+    meta: t('runMetaRunning'),
+    output: t('runOutRunning'),
+  });
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showRunCard({ state: 'fail', badge: 'ERR', title: cmd, meta: t('runMetaFail'), output: data.error });
+      return;
+    }
+    const sec = (data.duration_ms / 1000).toFixed(2) + 's';
+    const truncTag = data.truncated ? t('tagTruncated') : '';
+    showRunCard({
+      state: data.ok ? 'ok' : 'fail',
+      badge: data.ok ? 'PASS' : `EXIT ${data.returncode}`,
+      title: data.command,
+      meta: t('runMetaDone', { sec, truncTag }),
+      output: data.output,
+    });
+    await refreshFiles();
+  } catch (e) {
+    showRunCard({ state: 'fail', badge: 'ERR', title: cmd, meta: t('runMetaReqErr'), output: e.message });
+  }
+}
+
+async function executeLogTail(pathStr, lines = 100) {
+  lastRunAction = { type: 'log', value: pathStr, lines };
+  showRunCard({
+    state: '',
+    badge: 'LOG',
+    title: pathStr,
+    meta: t('logMetaReading'),
+    output: t('logOutReading'),
+  });
+  try {
+    const res = await fetch('/api/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathStr, lines }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showRunCard({ state: 'fail', badge: 'ERR', title: pathStr, meta: t('logMetaFail'), output: data.error });
+      return;
+    }
+    showRunCard({
+      state: 'ok',
+      badge: 'LOG',
+      title: data.path,
+      meta: t('logMetaDone', { shown: data.shown_lines, total: data.total_lines }),
+      output: data.output,
+    });
+  } catch (e) {
+    showRunCard({ state: 'fail', badge: 'ERR', title: pathStr, meta: t('runMetaReqErr'), output: e.message });
+  }
+}
+
+async function rerunLastAction() {
+  if (!lastRunAction) return;
+  if (lastRunAction.type === 'run') {
+    await executeProjectRun(lastRunAction.value);
+  } else if (lastRunAction.type === 'log') {
+    await executeLogTail(lastRunAction.value, lastRunAction.lines);
+  }
+}
+
+function updateDevBtn(status) {
+  const btn = document.getElementById('dev-btn');
+  if (!btn || !status) return;
+  const running = Boolean(status.running);
+  const crashed = !running && status.exit_code !== null && status.exit_code !== undefined && status.exit_code !== 0;
+  btn.classList.toggle('dev-running', running);
+  btn.classList.toggle('dev-crashed', crashed);
+  if (running) {
+    btn.title = t('tipDevRunning', { cmd: status.command || metaInfo.dev_server_cmd || '' });
+  } else {
+    btn.title = t('tipDevServer');
+  }
+}
+
+function renderDevModalState(status, syncInputs = false) {
+  if (!status) return;
+  lastDevStatus = status;
+  metaInfo.dev_server_cmd = status.command || '';
+  metaInfo.dev_server_url = status.url || '';
+  metaInfo.dev_server_auto_restart = Boolean(status.auto_restart);
+  metaInfo.dev_server_running = Boolean(status.running);
+  updateDevBtn(status);
+
+  if (syncInputs) {
+    const cmdEl = document.getElementById('dev-cmd-input');
+    const urlEl = document.getElementById('dev-url-input');
+    const cbEl = document.getElementById('dev-auto-restart-cb');
+    if (cmdEl) cmdEl.value = status.command || '';
+    if (urlEl) urlEl.value = status.url || '';
+    if (cbEl) cbEl.checked = Boolean(status.auto_restart);
+  }
+
+  const badge = document.getElementById('dev-status-badge');
+  if (badge) {
+    if (status.running) {
+      badge.className = 'dev-badge running';
+      badge.textContent = t('devStatusRunning', { pid: status.pid || '?' });
+    } else if (status.exit_code !== null && status.exit_code !== undefined && status.exit_code !== 0) {
+      badge.className = 'dev-badge crashed';
+      badge.textContent = t('devStatusCrashed', { code: status.exit_code });
+    } else {
+      badge.className = 'dev-badge';
+      badge.textContent = t('devStatusStopped');
+    }
+  }
+
+  const stopBtn = document.getElementById('dev-stop-btn');
+  const restartBtn = document.getElementById('dev-restart-btn');
+  if (stopBtn) stopBtn.disabled = !status.running;
+  if (restartBtn) restartBtn.disabled = !status.running;
+
+  const logBox = document.getElementById('dev-log-box');
+  if (logBox) {
+    const atBottom = (logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight) < 30;
+    logBox.textContent = status.logs || t('devLogEmpty');
+    if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+  }
+}
+
+function stopDevLogPolling() {
+  if (devLogPollTimer) {
+    clearInterval(devLogPollTimer);
+    devLogPollTimer = null;
+  }
+}
+
+async function refreshDevStatus(syncInputs = false) {
+  try {
+    const res = await fetch('/api/dev/status');
+    const data = await res.json();
+    if (!data.error) renderDevModalState(data, syncInputs);
+  } catch (e) {}
+}
+
+async function openDevModal() {
+  document.getElementById('dev-modal').classList.add('open');
+  await refreshDevStatus(true);
+  stopDevLogPolling();
+  devLogPollTimer = setInterval(() => {
+    const modal = document.getElementById('dev-modal');
+    if (!modal || !modal.classList.contains('open')) {
+      stopDevLogPolling();
+      return;
+    }
+    refreshDevStatus(false);
+  }, 2000);
+}
+
+async function saveDevConfig(silent = false) {
+  const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
+  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
+  try {
+    const res = await fetch('/api/dev/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command, url, auto_restart }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return false;
+    }
+    renderDevModalState(data, false);
+    if (!silent) showToast(t('devCfgSaved'), 'success');
+    return true;
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+    return false;
+  }
+}
+
+async function startDevServerAction() {
+  const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
+  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
+  try {
+    const res = await fetch('/api/dev/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command, url, auto_restart }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    renderDevModalState(data, true);
+    showToast(t('devStarted'), 'success', url ? { label: t('devBtnOpen'), onClick: () => openDevUrl() } : null);
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+async function restartDevServerAction() {
+  await saveDevConfig(true);
+  try {
+    const res = await fetch('/api/dev/restart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ only_if_running: false }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    renderDevModalState(data, false);
+    showToast(t('devRestarted'), 'success');
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+async function stopDevServerAction() {
+  try {
+    const res = await fetch('/api/dev/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    renderDevModalState(data, false);
+    showToast(t('devStopped'), 'info');
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+function openDevUrl() {
+  const url = (document.getElementById('dev-url-input')?.value || metaInfo.dev_server_url || '').trim();
+  if (!url) {
+    showToast(t('devUrlEmpty'), 'warn');
+    return;
+  }
+  const fullUrl = /^https?:\/\//i.test(url) ? url : `http://${url}`;
+  window.open(fullUrl, '_blank', 'noopener');
+}
+
+async function clearDevLogs() {
+  try {
+    const res = await fetch('/api/dev/logs/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (!data.error) renderDevModalState(data, false);
+  } catch (e) {}
+}
+
+async function copyDevLogsForAi() {
+  const status = lastDevStatus || {};
+  const logs = (status.logs || '').trim();
+  const lines = logs ? logs.split('\n').slice(-60).join('\n') : t('devLogEmpty');
+  const statusStr = status.running
+    ? t('devStatusRunning', { pid: status.pid || '?' })
+    : (status.exit_code !== null && status.exit_code !== undefined ? t('devStatusCrashed', { code: status.exit_code }) : t('devStatusStopped'));
+  const text = t('devLogsForAiHeader', {
+    cmd: status.command || metaInfo.dev_server_cmd || '-',
+    status: statusStr,
+    logs: lines,
+  });
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(t('devLogsCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function triggerAutoRestartIfEnabled() {
+  if (!metaInfo.dev_server_auto_restart || !metaInfo.dev_server_running) return;
+  try {
+    const res = await fetch('/api/dev/restart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ only_if_running: true }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('devAutoRestartFail', { err: data.error }), 'error');
+      return;
+    }
+    renderDevModalState(data, false);
+    if (data.restarted) {
+      const url = data.url || metaInfo.dev_server_url || '';
+      showToast(t('devAutoRestarted'), 'success', url ? { label: t('devBtnOpen'), onClick: () => openDevUrl() } : null);
+    }
+  } catch (e) {
+    showToast(t('devAutoRestartFail', { err: e.message }), 'error');
+  }
+}
+
+function renderCmdHelp() {
+  const cmds = [
+    ['/autotest [cmd|off]', t('cmdAutotestDesc')],
+    ['/clear', t('cmdClearDesc')],
+    ['/dev', t('cmdDevDesc')],
+    ['/git', t('cmdGitDesc')],
+    ['/help', t('cmdHelpDesc')],
+    ['/lang [zh|en|auto]', t('cmdLangDesc')],
+    ['/list', t('cmdListDesc')],
+    ['/load <name>', t('cmdLoadDesc')],
+    ['/log <path>', t('cmdLogDesc')],
+    ['/msg', t('cmdMsgDesc')],
+    ['/refresh', t('cmdRefreshDesc')],
+    ['/run <cmd>', t('cmdRunDesc')],
+    ['/save <name>', t('cmdSaveDesc')],
+    ['/select <keyword>', t('cmdSelectDesc')],
+    ['/snaps', t('cmdSnapsDesc')],
+    ['/trash', t('cmdTrashDesc')],
+    ['/tree', t('cmdTreeDesc')],
+    ['/undo', t('cmdUndoDesc')],
+  ];
+  const rows = cmds.map(([cmd, desc]) => {
+    const baseCmd = cmd.split(' ')[0];
+    return `
+    <div class="cmd-item" data-cmd="${escapeHtml(baseCmd)}" onclick="pickCmd('${escapeHtml(baseCmd)}')">
+      <span class="cmd-key">${escapeHtml(cmd)}</span>
+      <span class="cmd-desc">${escapeHtml(desc)}</span>
+    </div>
+  `;
+  }).join('');
+  return rows + `<div class="muted" style="padding:8px 10px 2px; border-top:1px solid #333; margin-top:6px;">${escapeHtml(t('cmdShortcutsHint'))}</div>`;
+}
+
+function pickCmd(cmd) {
+  const input = document.getElementById('cmd-input');
+  if (['/select', '/run', '/log', '/save', '/load'].includes(cmd)) {
+    input.value = cmd + ' ';
+    input.focus();
+    return;
+  }
+  input.value = cmd;
+  runCmdPalette(cmd);
+}
+
+function setCmdActiveIndex(idx) {
+  const items = document.querySelectorAll('#cmd-output .cmd-item');
+  items.forEach(el => el.classList.remove('active'));
+  if (!items.length || idx < 0) {
+    cmdActiveIndex = -1;
+    return;
+  }
+  cmdActiveIndex = ((idx % items.length) + items.length) % items.length;
+  const target = items[cmdActiveIndex];
+  target.classList.add('active');
+  target.scrollIntoView({ block: 'nearest' });
+}
+
+function openCmdPalette(prefill = '/') {
+  const modal = document.getElementById('cmd-modal');
+  const input = document.getElementById('cmd-input');
+  const out = document.getElementById('cmd-output');
+  cmdActiveIndex = -1;
+  input.value = prefill;
+  out.innerHTML = renderCmdHelp();
+  modal.classList.add('open');
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+async function runCmdPalette(raw) {
+  const out = document.getElementById('cmd-output');
+  const text = raw.trim();
+  if (!text) return;
+  const parts = text.split(/\s+/);
+  const cmd = parts[0].toLowerCase();
+  const arg = parts.slice(1).join(' ').trim();
+
+  if (cmd === '/lang' || cmd === 'lang') {
+    const target = arg ? arg.toLowerCase() : (getLang() === 'zh' ? 'en' : 'zh');
+    const next = setLang(target);
+    applyI18n();
+    updateAutoTestBtn();
+    renderProtocolBox();
+    renderFileList();
+    renderProjectTree();
+    await renderCodeView();
+    closeModal('cmd-modal');
+    showToast(t('langSwitched', { lang: next === 'zh' ? t('langNameZh') : t('langNameEn') }), 'success');
+    return;
+  }
+
+  if (cmd === '/help' || cmd === 'help') {
+    out.innerHTML = renderCmdHelp();
+    return;
+  }
+
+  if (cmd === '/run') {
+    const targetCmd = arg || lastRunCommand;
+    if (!targetCmd) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdRunEmpty'))}</div>`;
+      return;
+    }
+    closeModal('cmd-modal');
+    await executeProjectRun(targetCmd);
+    return;
+  }
+
+  if (cmd === '/autotest') {
+    closeModal('cmd-modal');
+    if (!arg) {
+      await configureAutoTest(true);
+      return;
+    }
+    if (arg.toLowerCase() === 'off') {
+      if (await saveAutoTestConfig(false, metaInfo.auto_test_cmd || '')) {
+        showToast(t('autoTestDisabled'), 'info');
+      }
+      return;
+    }
+    if (await saveAutoTestConfig(true, arg)) {
+      showToast(t('autoTestEnabled', { cmd: arg }), 'success');
+    }
+    return;
+  }
+
+  if (cmd === '/log') {
+    if (!arg) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdLogEmpty'))}</div>`;
+      return;
+    }
+    const logParts = arg.split(/\s+/);
+    const logPath = logParts[0];
+    const logLines = logParts[1] ? parseInt(logParts[1], 10) || 100 : 100;
+    closeModal('cmd-modal');
+    await executeLogTail(logPath, logLines);
+    return;
+  }
+
+  if (cmd === '/save') {
+    if (!arg) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdSaveEmpty'))}</div>`;
+      return;
+    }
+    if (!selectedFiles.length) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdSaveNoFiles'))}</div>`;
+      return;
+    }
+    const snaps = loadSnapshots();
+    snaps[arg] = [...selectedFiles];
+    saveSnapshots(snaps);
+    closeModal('cmd-modal');
+    showToast(t('snapSaved', { name: arg, count: selectedFiles.length }), 'success');
+    return;
+  }
+
+  if (cmd === '/load') {
+    if (!arg) {
+      out.innerHTML = renderSnapshotsList();
+      return;
+    }
+    await loadSnapshotByName(arg);
+    return;
+  }
+
+  if (cmd === '/snaps') {
+    out.innerHTML = renderSnapshotsList();
+    return;
+  }
+
+  if (cmd === '/trash' || cmd === 'trash') {
+    out.innerHTML = `<div class="muted" style="padding:8px 10px;">${escapeHtml(t('trashLoading'))}</div>`;
+    try {
+      const res = await fetch('/api/trash');
+      const data = await res.json();
+      const items = data.items || [];
+      if (!items.length) {
+        out.innerHTML = `<div class="muted" style="padding:8px 10px;">${escapeHtml(t('trashEmpty'))}</div>`;
+        return;
+      }
+      const header = `<div style="display:flex; justify-content:space-between; align-items:center; padding:4px 8px 8px; border-bottom:1px solid #333; margin-bottom:6px;">
+        <span class="muted">${escapeHtml(t('trashCount', { count: items.length }))}</span>
+        <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="emptyTrashAction('')">${escapeHtml(t('trashEmptyBtn'))}</button>
+      </div>`;
+      const rows = items.map(it => `<div class="cmd-proj">
+          <div class="cmd-proj-top" style="justify-content:space-between;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="cmd-key">${it.is_dir ? '📁 ' : '📄 '}${escapeHtml(it.path)}</span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="restoreTrashById('${escapeHtml(it.id)}', '${escapeHtml(it.path).replace(/'/g, "\\'")}')">${escapeHtml(t('btnRestore'))}</button>
+              <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="emptyTrashAction('${escapeHtml(it.id)}')">${escapeHtml(t('btnDeletePerm'))}</button>
+            </div>
+          </div>
+          <div class="muted">${escapeHtml(t('trashDeletedAt', { time: it.deleted_at || '' }))}</div>
+        </div>`).join('');
+      out.innerHTML = header + rows;
+    } catch (e) {
+      out.innerHTML = `<div class="err-box">${escapeHtml(t('trashLoadFail', { err: e.message }))}</div>`;
+    }
+    return;
+  }
+
+  if (cmd === '/list' || cmd === 'list') {
+    out.innerHTML = `<div class="muted" style="padding:8px 10px;">${escapeHtml(t('projLoading'))}</div>`;
+    try {
+      const res = await fetch('/api/projects');
+      const data = await res.json();
+      const projects = data.projects || [];
+      if (!projects.length) {
+        out.innerHTML = `<div class="muted" style="padding:8px 10px;">${t('projEmptyHtml')}</div>`;
+        return;
+      }
+      out.innerHTML = projects.map(p => `
+        <div class="cmd-proj">
+          <div class="cmd-proj-top" style="justify-content:space-between;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="cmd-key">${escapeHtml(p.name)}</span>
+              ${p.is_current ? `<span class="cmd-tag">${escapeHtml(t('projCurrentTag'))}</span>` : ''}
+              ${p.url ? `<a class="cmd-proj-link" href="${escapeHtml(p.url)}" target="_blank">${escapeHtml(p.url)} ↗</a>` : ''}
+            </div>
+            <button class="secondary" style="padding:2px 8px; font-size:12px;" title="${escapeHtml(t('projRemoveTip'))}" onclick="removeProjectFromList('${escapeHtml(p.name).replace(/'/g, "\\'")}')">${escapeHtml(t('btnRemove'))}</button>
+          </div>
+          <div class="muted">${escapeHtml(p.root)}</div>
+        </div>
+      `).join('');
+    } catch (e) {
+      out.innerHTML = `<div class="err-box">${escapeHtml(t('readFail', { err: e.message }))}</div>`;
+    }
+    return;
+  }
+
+  if (cmd === '/select') {
+    if (!arg) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdSelectEmpty'))}</div>`;
+      return;
+    }
+    const kw = arg.toLowerCase();
+    const matched = allFiles.filter(f => f.toLowerCase().includes(kw));
+    if (!matched.length) {
+      out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdSelectNone', { kw: arg }))}</div>`;
+      return;
+    }
+    if (!confirmDiscardUnsaved(t('cmdSelectDiscardAction'))) return;
+    selectedFiles = [...matched];
+    editingFiles.clear();
+    editDrafts.clear();
+    for (const f of matched) {
+      const segs = f.split('/');
+      for (let i = 1; i < segs.length; i++) {
+        collapsedDirs.delete(segs.slice(0, i).join('/'));
+      }
+    }
+    renderFileList();
+    await renderCodeView();
+    closeModal('cmd-modal');
+    showToast(t('cmdSelectDone', { count: matched.length, kw: arg }), 'success');
+    return;
+  }
+
+  if (cmd === '/clear') {
+    closeModal('cmd-modal');
+    await clearSelection();
+    showToast(t('toastCleared'), 'info');
+    return;
+  }
+
+  if (cmd === '/undo') {
+    closeModal('cmd-modal');
+    await undoLastChange();
+    return;
+  }
+
+  if (cmd === '/dev') {
+    closeModal('cmd-modal');
+    await openDevModal();
+    return;
+  }
+
+  if (cmd === '/git') {
+    closeModal('cmd-modal');
+    await openGitModal();
+    return;
+  }
+
+  if (cmd === '/tree') {
+    closeModal('cmd-modal');
+    toggleProjectTree();
+    return;
+  }
+
+  if (cmd === '/refresh') {
+    closeModal('cmd-modal');
+    await refreshFiles();
+    showToast(t('toastRefreshed'), 'success');
+    return;
+  }
+
+  if (cmd === '/msg') {
+    closeModal('cmd-modal');
+    openMsgModal();
+    return;
+  }
+
+  out.innerHTML = `<div class="warn-box">${escapeHtml(t('cmdUnknown', { cmd }))}</div>` + renderCmdHelp();
+}
+
+const cmdInputEl = document.getElementById('cmd-input');
+cmdInputEl.addEventListener('input', () => {
+  setCmdActiveIndex(-1);
+});
+cmdInputEl.addEventListener('keydown', (e) => {
+  const items = document.querySelectorAll('#cmd-output .cmd-item');
+  if (e.key === 'ArrowDown' && items.length) {
+    e.preventDefault();
+    setCmdActiveIndex(cmdActiveIndex < 0 ? 0 : cmdActiveIndex + 1);
+    return;
+  }
+  if (e.key === 'ArrowUp' && items.length) {
+    e.preventDefault();
+    setCmdActiveIndex(cmdActiveIndex < 0 ? items.length - 1 : cmdActiveIndex - 1);
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (cmdActiveIndex >= 0 && items[cmdActiveIndex]) {
+      const picked = items[cmdActiveIndex].dataset.cmd;
+      setCmdActiveIndex(-1);
+      if (picked) {
+        pickCmd(picked);
+        return;
+      }
+    }
+    runCmdPalette(e.target.value);
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-mask.open').forEach(m => m.classList.remove('open'));
+    stopDevLogPolling();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openCmdPalette('/');
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+    e.preventDefault();
+    openCmdPalette('/');
+  }
+});
+
+// 暴露给外部扩展的统一桥接接口
+window.codeDeskGemini = {
+  getInfo: () => ({ ...metaInfo, selectedFiles: [...selectedFiles] }),
+  receivePatch: (rawText) => previewPatchText(rawText)
+};
+
+init();

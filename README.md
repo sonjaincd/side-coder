@@ -1,0 +1,151 @@
+# Side Coder
+
+English | [中文说明](#中文说明)
+
+A zero-dependency local code workbench built specifically for **browser sidebar AI assistants**—including **Chrome (Gemini Side Panel)** and **Microsoft Edge (Copilot Sidebar)**.
+
+> **Note on AI capability**: Side Coder provides full-DOM context visibility and the local patch/test/dev-server execution loop. Actual code comprehension and editing quality is determined by the sidebar AI model you use.
+
+## Why Side Coder?
+
+Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scrolling for performance, meaning only a few dozen visible lines exist in the DOM at any time. Sidebar AI assistants therefore cannot read full file context or inspect multiple files together.
+
+**Side Coder** renders complete DOM views with multi-file concatenation so any browser sidebar AI (Chrome Gemini, Edge Copilot, etc.) can directly read full source files, the project directory tree, and runtime errors—completing the local loop of **auto-select files → diff preview → backup → atomic apply → run/test/auto-restart → one-click undo**.
+
+## Key Features
+
+- **Zero External Dependencies**: Built purely with Python standard library + vanilla HTML/CSS/JS. Ready to run out of the box.
+- **Bilingual UI (`/lang`)**: Instant English / Chinese switching for the web interface, with a clean English backend and CLI.
+- **Full-DOM Multi-File View**: Select multiple files to concatenate with line numbers, lightweight syntax highlighting, and live character/token estimates.
+- **Built-in AI Collaboration Protocol**: Includes an inline protocol reference so sidebar AI can directly output `SEARCH / REPLACE`, `FULL`, `DELETE` patches, or `SELECT:` / `SELECT_ADD:` auto-selection commands.
+- **Global `Ctrl+V` to Diff / Select**: Copy an AI patch or file-selection block and press `Ctrl+V` anywhere on the page to open a colorized diff preview or auto-select files.
+- **Smart Patch Mismatch Diagnostics**: When a `SEARCH` block fails to match, reports all failed blocks in the file at once with the closest line number, exact diverging line/column, and snippet comparison—plus one-click "Copy Fix Prompt".
+- **Conflict Guard & Atomic Rollback**: Verifies file hashes before writing to block external modification conflicts; automatically rolls back partial writes on error.
+- **Auto-Backup, Trash & One-Click Undo**: Every write or delete creates a microsecond-stamped backup in `.code_desk_bak/` and moves deleted items to project trash (`/trash`), with one-click undo (`↩️`) and a standalone `rollback.py` recovery script.
+- **Command Palette (`/` or `Ctrl+K`)**: Keyboard-navigable palette for running commands, tailing logs, managing context snapshots, switching language, and more.
+- **Run, Auto-Test & Log Loop (`/run`, `/log`)**: Run project commands (30s timeout, tail-200-line cap) or inspect log tails with status-colored output cards. Supports auto-testing after saves/applies and one-click **Rerun** directly from failed entries in the Notifications panel.
+- **Plain-Text Directory Tree (`/tree`)**: Toggle between the interactive file tree and a full ASCII directory tree for AI visibility.
+- **Git Commit & Push (`🚀` / `/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push.
+- **Lightweight Inline Editing**: Edit multiple files simultaneously (`Tab` indent, `Ctrl+S` save) with automatic unsaved draft warnings.
+- **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
+- **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, and optional auto-restart after applying patches or saving code.
+- **Hub Launcher Dashboard (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) to view all registered projects, inspect live server/Dev Server status, one-click start/open/stop, and add new projects directly from the browser.
+- **Multi-Project Isolation & Aliases**: Auto-assigns stable ports (`50000–65000`), remembers `--name` aliases, and supports silent background mode (`--bg`).
+
+## Command Palette Reference (`/` or `Ctrl+K`)
+
+| Command | Description |
+| :--- | :--- |
+| `/dev` | Open the Dev Server panel (start/stop/restart, auto-restart & live logs) |
+| `/run <cmd>` | Run a command in the project root (run `/run` alone to repeat the last command) |
+| `/log <path> [lines]` | Tail a log file (default 100 lines) and display it at the top |
+| `/save <name>` | Save the current file selection as a context snapshot |
+| `/load <name>` | Restore a saved context snapshot |
+| `/snaps` | View, load, or delete context snapshots |
+| `/select <keyword>` | Batch-select files matching a path keyword (e.g., `/select static/`) |
+| `/trash` | View, restore, or empty items in the project trash |
+| `/lang [zh\|en]` | Switch UI language between Chinese and English |
+| `/list` | View all registered `--name` projects, paths, and ports |
+| `/tree` | Toggle interactive tree / plain-text ASCII directory tree |
+| `/git` | Open the Git commit & push modal |
+| `/undo` / `/clear` / `/refresh` / `/msg` / `/help` | Undo, clear selection, refresh tree, notifications, help |
+
+## Quick Start
+
+Requires Python 3.10+.
+
+```bash
+# Recommended: Launch the Hub dashboard in background ([http://127.0.0.1:49999](http://127.0.0.1:49999))
+# Bookmark it to add, start, open, and stop all projects from the browser
+python side_server.py --hub --bg
+
+# Or manage projects via CLI:
+# 1. First launch & register a project alias (add -c to auto-create missing directory)
+python side_server.py --root D:\your_project --name my-app
+
+# 2. Subsequent launches in silent background mode (closing terminal keeps server alive)
+python side_server.py --name my-app --bg
+
+# 3. List all registered projects and ports
+python side_server.py --list
+
+# 4. Stop a project server or the Hub
+python side_server.py --name my-app --stop
+python side_server.py --hub --stop
+```
+
+## Running Tests
+
+`tests/` contains automated regression tests built with Python's `unittest` (covering patch parsing, mismatch diagnostics, integrity checks, backups/rollback, conflict detection, trash, security, and Git commits). All tests run in isolated temporary directories.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+You can also run `/run python -m unittest discover -s tests -v` directly inside the workbench.
+
+---
+
+## 中文说明
+
+专为**浏览器侧栏 AI** 打造的零依赖本地代码工作台，已实测适配 **Chrome（Gemini 侧栏）** 与 **Microsoft Edge（Copilot 侧栏）**。
+
+> **关于 AI 能力说明**：Side Coder 负责提供完整 DOM 上下文与本地补丁/测试/服务执行闭环；实际的代码理解与修改能力由你所使用的侧栏 AI 模型本身决定。
+
+### 为什么做这个工具？
+
+主流 Web IDE（如 `code-server` / Monaco Editor）为了性能默认开启虚拟滚动，页面 DOM 中同一时间只渲染屏幕可见的几十行代码，导致浏览器侧栏 AI 无法读全上下文，也难以同时查看多个文件。
+
+**Side Coder** 采用完整 DOM 渲染 + 多文件拼接视图，让 Chrome Gemini、Edge Copilot 等侧栏 AI 能够直接读取完整的项目代码、目录树与运行报错，并通过标准补丁协议完成「自动选文件 → 预览 Diff → 备份 → 原子落盘 → 运行验证 / 自动重启服务 → 一键撤销」的本地闭环。
+
+### 核心特性
+
+- **零外部依赖**：仅使用 Python 标准库 + 原生 HTML/CSS/JS，开箱即用。
+- **中英双语界面（`/lang`）**：前端支持一键切换中英文界面，后端与 CLI 统一为简洁英文输出。
+- **多文件完整 DOM 展示**：勾选多个文件自动拼接，带行号、轻量语法高亮与实时字符/Token 估算。
+- **页面内置 AI 协议**：顶部自带格式规范，侧栏 AI 可直接输出 `SEARCH / REPLACE`、`FULL`、`DELETE` 补丁，或 `SELECT:` / `SELECT_ADD:` 自动选文件指令。
+- **全局 `Ctrl+V` 直达 Diff**：复制 AI 输出的补丁或选文件指令，在页面空白处按 `Ctrl+V` 直接弹出红绿 Diff 预览或自动勾选文件。
+- **补丁失配精准定位诊断**：`SEARCH` 块匹配失败时，一次性报出单文件内所有失败位置，精确提示最接近行号、首个不一致的行/列及片段对比，支持一键「复制修复提示」。
+- **冲突保护与原子回滚**：写入前校验文件哈希拦截外部修改冲突；多文件写入中途异常时自动回滚已改文件，避免项目处于半修改状态。
+- **自动备份、回收站与一键撤销**：每次写入或删除自动备份至 `.code_desk_bak/`，删除文件移入项目回收站（`/trash`），支持一键撤销（`↩️`）及独立应急脚本 `rollback.py`。
+- **浮动命令面板（`/` 或 `Ctrl+K`）**：支持方向键选择与回车执行，内置命令运行、日志查看、上下文快照、回收站与语言切换。
+- **运行、自动测试与日志闭环（`/run`、`/log`）**：在项目目录执行命令（30 秒超时保护、末尾 200 行截断）或查看日志末尾；支持保存/应用后自动测试，并可在通知栏（Notifications）的失败记录中一键重跑。
+- **左侧纯文本目录树（`/tree`）**：原地切换交互勾选树与完整 ASCII 目录树，方便 AI 读取全项目结构。
+- **Git 勾选提交与推送（`🚀` / `/git`）**：自动排除 `.code_desk_bak/`、回收站与 `.code_desk.json`，支持按文件勾选精准提交（`--only`）与一键推送。
+- **轻量在线编辑与草稿缓存**：支持多文件同时编辑（`Tab` 缩进、`Ctrl+S` 保存），未保存草稿自动缓存并防误丢提醒。
+- **本地会话安全保护**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并在后端校验请求令牌与本机 `Origin`。
+- **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览，以及在应用补丁或保存代码后自动重启服务。
+- **Hub 总控台（`--hub`）**：固定端口的项目启动中心（默认 `http://127.0.0.1:49999`），可在浏览器中总览所有已注册项目与运行状态，一键启动、打开、停止或添加新项目，彻底告别反复开命令行。
+- **多项目隔离与别名管理**：自动在 `50000-65000` 分配固定端口，支持 `--name` 别名记忆与 `--bg` 后台静默运行。
+
+### 快速开始
+
+需要 Python 3.10+。
+
+```bash
+# 推荐：后台启动 Hub 总控台（默认 [http://127.0.0.1:49999](http://127.0.0.1:49999)）
+# 存为浏览器书签，以后直接在网页里添加、启动、切换和停止所有项目
+python side_server.py --hub --bg
+
+# 也可通过命令行直接管理单个项目：
+# 1. 首次启动并注册项目别名（目录不存在时可加 -c 自动创建）
+python side_server.py --root D:\your_project --name my-app
+
+# 2. 以后直接用别名在后台静默启动（关闭终端不影响服务）
+python side_server.py --name my-app --bg
+
+# 3. 查看所有已注册项目与端口
+python side_server.py --list
+
+# 4. 停止单个项目或停止总控台
+python side_server.py --name my-app --stop
+python side_server.py --hub --stop
+```
+
+### 运行测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+也可直接在工作台按 `/` 输入 `/run python -m unittest discover -s tests -v` 执行自检。

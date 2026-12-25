@@ -1,0 +1,8 @@
+.code_desk.json
+projects.json
+.code_desk_bak/
+.code_desk_trash/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

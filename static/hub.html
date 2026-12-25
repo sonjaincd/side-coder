@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Side Coder Hub</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      min-height: 100vh;
+    }
+    .topbar {
+      height: 52px;
+      background: #252526;
+      border-bottom: 1px solid #333;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .brand-tag {
+      background: #0e639c;
+      color: #fff;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      background: #0e639c;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    button:hover { background: #1177bb; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: #3c3c3c; color: #e0e0e0; }
+    button.secondary:hover { background: #4c4c4c; }
+    button.danger { background: #a1260d; color: #fff; }
+    button.danger:hover { background: #c93c20; }
+    button.success { background: #238636; color: #fff; }
+    button.success:hover { background: #2ea043; }
+
+    .container {
+      max-width: 1040px;
+      margin: 28px auto;
+      padding: 0 20px 40px;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      color: #9e9e9e;
+      font-size: 13px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: #252526;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s;
+    }
+    .card:hover { border-color: #4f4f4f; }
+    .card.running { border-color: #238636; }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      min-width: 0;
+    }
+    .card-title span.name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #6e6e6e;
+    }
+    .dot.running { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+    .dot.missing { background: #d29922; }
+    .port-badge {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #9cdcfe;
+      background: #1e1e1e;
+      border: 1px solid #3c3c3c;
+      padding: 1px 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .card-path {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #9e9e9e;
+      word-break: break-all;
+      line-height: 1.4;
+    }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      min-height: 20px;
+    }
+    .dev-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 7px;
+      border-radius: 10px;
+      background: rgba(35, 134, 54, 0.2);
+      border: 1px solid #238636;
+      color: #7ee787;
+      text-decoration: none;
+      font-size: 11px;
+    }
+    .dev-pill:hover { background: rgba(35, 134, 54, 0.35); }
+    .warn-pill {
+      color: #e3b341;
+      font-size: 12px;
+    }
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid #2f2f2f;
+    }
+    .card-actions .spacer { flex: 1; }
+    .empty {
+      text-align: center;
+      padding: 60px 20px;
+      color: #888;
+      background: #252526;
+      border: 1px dashed #3c3c3c;
+      border-radius: 8px;
+    }
+
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 92%;
+      max-width: 520px;
+      background: #252526;
+      border: 1px solid #3c3c3c;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid #333;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      color: #fff;
+    }
+    .modal-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 13px; color: #ccc; }
+    .field input[type="text"] {
+      background: #1e1e1e;
+      border: 1px solid #3c3c3c;
+      border-radius: 4px;
+      padding: 8px 10px;
+      color: #fff;
+      font-size: 13px;
+      font-family: Consolas, monospace;
+      outline: none;
+    }
+    .field input[type="text"]:focus { border-color: #0e639c; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .modal-foot {
+      padding: 12px 16px;
+      border-top: 1px solid #333;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .toast-box {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 200;
+    }
+    .toast {
+      background: #2d2d30;
+      border: 1px solid #444;
+      border-left: 4px solid #0e639c;
+      color: #eee;
+      padding: 10px 14px;
+      border-radius: 4px;
+      font-size: 13px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+    .toast.success { border-left-color: #238636; }
+    .toast.error { border-left-color: #da3633; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span>Side Coder</span>
+      <span class="brand-tag">HUB</span>
+    </div>
+    <div class="actions">
+      <button onclick="openAddModal()" id="btn-add">+ 添加项目</button>
+      <button class="secondary" onclick="refreshProjects()" id="btn-refresh">🔄 刷新</button>
+      <button class="secondary" onclick="stopAllProjects()" id="btn-stop-all">⏹ 全部停止</button>
+      <button class="secondary" onclick="toggleLang()" id="btn-lang">EN</button>
+      <button class="danger" onclick="shutdownHub()" id="btn-stop-hub" title="停止总控台">⏻</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <div class="section-head">
+      <span id="summary-text">正在加载项目...</span>
+      <span id="hub-port-text" style="font-family:Consolas,monospace;"></span>
+    </div>
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <div class="modal-mask" id="add-modal" onclick="if (event.target === this) closeAddModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="modal-title">添加项目</span>
+        <button class="secondary" onclick="closeAddModal()" id="btn-modal-close">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label id="lbl-name">项目别名 (--name)</label>
+          <input type="text" id="input-name" placeholder="例如：my-app" />
+        </div>
+        <div class="field">
+          <label id="lbl-root">项目根目录路径</label>
+          <input type="text" id="input-root" placeholder="例如：D:\projects\my-app" />
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="cb-create" />
+          <span id="lbl-create">目录不存在时自动创建</span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="cb-start" checked />
+          <span id="lbl-start">添加后立即启动并打开</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="secondary" onclick="closeAddModal()" id="btn-cancel">取消</button>
+        <button onclick="submitAddProject()" id="btn-submit">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-box" id="toast-box"></div>
+
+  <script>
+    const TOKEN = window.__CODE_DESK_TOKEN__ || '';
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const opts = init ? { ...init } : {};
+      const method = (opts.method || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') {
+        const headers = new Headers(opts.headers || {});
+        if (TOKEN) headers.set('X-CodeDesk-Token', TOKEN);
+        opts.headers = headers;
+      }
+      return _origFetch(input, opts);
+    };
+
+    const I18N = {
+      zh: {
+        addBtn: '+ 添加项目',
+        refreshBtn: '🔄 刷新',
+        stopAllBtn: '⏹ 全部停止',
+        langSwitch: 'EN',
+        summary: (total, running) => `共 ${total} 个项目 · ${running} 个运行中`,
+        empty: '还没有注册任何项目，点击右上角「+ 添加项目」开始吧。',
+        openBtn: '↗ 打开',
+        startBtn: '▶ 启动并打开',
+        starting: '启动中...',
+        stopBtn: '⏹ 停止',
+        removeBtn: '移除',
+        devRunning: '🌐 Dev 运行中',
+        pathMissing: '⚠ 目录不存在',
+        modalTitle: '添加项目',
+        close: '关闭',
+        cancel: '取消',
+        submit: '确定',
+        lblName: '项目别名 (--name)',
+        lblRoot: '项目根目录路径',
+        lblCreate: '目录不存在时自动创建',
+        lblStart: '添加后立即启动并打开',
+        phName: '例如：my-app',
+        phRoot: '例如：D:\\projects\\my-app',
+        confirmRemove: (n) => `确定从列表中移除「${n}」吗？（不会删除本地文件，若正在运行会先停止）`,
+        confirmStopAll: '确定停止所有正在运行的项目吗？',
+        confirmStopHub: '确定关闭 Side Coder Hub 总控台吗？（已启动的项目不会受影响）',
+        stoppedMsg: (n) => `已停止 ${n}`,
+        removedMsg: (n) => `已移除 ${n}`,
+        stopAllDone: (c) => c ? `已停止 ${c} 个项目` : '当前没有运行中的项目',
+        hubStopped: '总控台已停止，可以关闭此标签页。',
+      },
+      en: {
+        addBtn: '+ Add Project',
+        refreshBtn: '🔄 Refresh',
+        stopAllBtn: '⏹ Stop All',
+        langSwitch: '中文',
+        summary: (total, running) => `${total} projects · ${running} running`,
+        empty: 'No registered projects yet. Click "+ Add Project" to get started.',
+        openBtn: '↗ Open',
+        startBtn: '▶ Start & Open',
+        starting: 'Starting...',
+        stopBtn: '⏹ Stop',
+        removeBtn: 'Remove',
+        devRunning: '🌐 Dev Running',
+        pathMissing: '⚠ Directory missing',
+        modalTitle: 'Add Project',
+        close: 'Close',
+        cancel: 'Cancel',
+        submit: 'Save',
+        lblName: 'Project Alias (--name)',
+        lblRoot: 'Project Root Directory',
+        lblCreate: 'Create directory if it does not exist',
+        lblStart: 'Start & open immediately after adding',
+        phName: 'e.g. my-app',
+        phRoot: 'e.g. D:\\projects\\my-app',
+        confirmRemove: (n) => `Remove "${n}" from Hub? (Local files are kept; running server will be stopped.)`,
+        confirmStopAll: 'Stop all running project servers?',
+        confirmStopHub: 'Stop Side Coder Hub? (Running project servers will stay alive.)',
+        stoppedMsg: (n) => `Stopped ${n}`,
+        removedMsg: (n) => `Removed ${n}`,
+        stopAllDone: (c) => c ? `Stopped ${c} project(s)` : 'No running projects.',
+        hubStopped: 'Hub stopped. You can close this tab.',
+      }
+    };
+
+    let lang = localStorage.getItem('sidecoder_lang') === 'en' ? 'en' : 'zh';
+    let projects = [];
+
+    function t(key, ...args) {
+      const val = I18N[lang][key];
+      return typeof val === 'function' ? val(...args) : val;
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toast-box');
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+
+    function applyText() {
+      document.getElementById('btn-add').textContent = t('addBtn');
+      document.getElementById('btn-refresh').textContent = t('refreshBtn');
+      document.getElementById('btn-stop-all').textContent = t('stopAllBtn');
+      document.getElementById('btn-lang').textContent = t('langSwitch');
+      document.getElementById('modal-title').textContent = t('modalTitle');
+      document.getElementById('btn-modal-close').textContent = t('close');
+      document.getElementById('btn-cancel').textContent = t('cancel');
+      document.getElementById('btn-submit').textContent = t('submit');
+      document.getElementById('lbl-name').textContent = t('lblName');
+      document.getElementById('lbl-root').textContent = t('lblRoot');
+      document.getElementById('lbl-create').textContent = t('lblCreate');
+      document.getElementById('lbl-start').textContent = t('lblStart');
+      document.getElementById('input-name').placeholder = t('phName');
+      document.getElementById('input-root').placeholder = t('phRoot');
+      renderProjects();
+    }
+
+    function toggleLang() {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      localStorage.setItem('sidecoder_lang', lang);
+      applyText();
+    }
+
+    function renderProjects() {
+      const grid = document.getElementById('grid');
+      const runningCount = projects.filter(p => p.running).length;
+      document.getElementById('summary-text').textContent = t('summary', projects.length, runningCount);
+      if (!projects.length) {
+        grid.innerHTML = `<div class="empty" style="grid-column:1/-1;">${escapeHtml(t('empty'))}</div>`;
+        return;
+      }
+      grid.innerHTML = projects.map(p => {
+        const dotCls = p.running ? 'running' : (p.exists ? '' : 'missing');
+        const devHtml = p.running && p.dev_running
+          ? (p.dev_url
+            ? `<a class="dev-pill" href="${escapeHtml(p.dev_url)}" target="_blank" rel="noopener">${escapeHtml(t('devRunning'))} ↗</a>`
+            : `<span class="dev-pill">${escapeHtml(t('devRunning'))}</span>`)
+          : '';
+        const missingHtml = !p.exists ? `<span class="warn-pill">${escapeHtml(t('pathMissing'))}</span>` : '';
+        const mainBtn = p.running
+          ? `<button class="success" onclick="window.open('${escapeHtml(p.url)}', '_blank', 'noopener')">${escapeHtml(t('openBtn'))}</button>
+             <button class="secondary" onclick="stopProject('${escapeHtml(p.name)}')">${escapeHtml(t('stopBtn'))}</button>`
+          : `<button onclick="startAndOpen('${escapeHtml(p.name)}', this)" ${p.exists ? '' : 'disabled'}>${escapeHtml(t('startBtn'))}</button>`;
+        return `
+          <div class="card ${p.running ? 'running' : ''}">
+            <div class="card-top">
+              <div class="card-title">
+                <span class="dot ${dotCls}"></span>
+                <span class="name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+              </div>
+              <span class="port-badge">:${escapeHtml(p.port || '-')}</span>
+            </div>
+            <div class="card-path">${escapeHtml(p.root)}</div>
+            <div class="card-meta">${devHtml}${missingHtml}</div>
+            <div class="card-actions">
+              ${mainBtn}
+              <span class="spacer"></span>
+              <button class="secondary" style="padding:5px 8px; font-size:12px;" onclick="removeProject('${escapeHtml(p.name)}')">${escapeHtml(t('removeBtn'))}</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function refreshProjects() {
+      try {
+        const res = await fetch('/api/hub/projects');
+        const data = await res.json();
+        projects = data.projects || [];
+        renderProjects();
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    async function startAndOpen(name, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = t('starting'); }
+      try {
+        const res = await fetch('/api/hub/projects/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+        } else {
+          window.open(data.url, '_blank', 'noopener');
+        }
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function stopProject(name) {
+      try {
+        const res = await fetch('/api/hub/projects/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('stoppedMsg', name), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function stopAllProjects() {
+      if (!confirm(t('confirmStopAll'))) return;
+      try {
+        const res = await fetch('/api/hub/projects/stop-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('stopAllDone', (data.stopped || []).length), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function removeProject(name) {
+      if (!confirm(t('confirmRemove', name))) return;
+      try {
+        const res = await fetch('/api/hub/projects/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, stop_if_running: true }),
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('removedMsg', name), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    function openAddModal() {
+      document.getElementById('input-name').value = '';
+      document.getElementById('input-root').value = '';
+      document.getElementById('cb-create').checked = false;
+      document.getElementById('cb-start').checked = true;
+      document.getElementById('add-modal').classList.add('open');
+      setTimeout(() => document.getElementById('input-name').focus(), 50);
+    }
+
+    function closeAddModal() {
+      document.getElementById('add-modal').classList.remove('open');
+    }
+
+    async function submitAddProject() {
+      const name = document.getElementById('input-name').value.trim();
+      const root = document.getElementById('input-root').value.trim();
+      const create = document.getElementById('cb-create').checked;
+      const start = document.getElementById('cb-start').checked;
+      const btn = document.getElementById('btn-submit');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/hub/projects/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, root, create, start }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+        } else {
+          closeAddModal();
+          if (start && data.url) window.open(data.url, '_blank', 'noopener');
+          await refreshProjects();
+        }
+      } catch (e) {
+        showToast(e.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function shutdownHub() {
+      if (!confirm(t('confirmStopHub'))) return;
+      try {
+        await fetch('/api/shutdown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        showToast(t('hubStopped'), 'info');
+      } catch (e) {}
+    }
+
+    async function init() {
+      applyText();
+      try {
+        const res = await fetch('/api/hub/meta');
+        const meta = await res.json();
+        document.getElementById('hub-port-text').textContent = `http://127.0.0.1:${meta.port}`;
+      } catch (e) {}
+      await refreshProjects();
+      setInterval(() => {
+        if (!document.hidden) refreshProjects();
+      }, 5000);
+    }
+
+    init();
+  </script>
+</body>
+</html>

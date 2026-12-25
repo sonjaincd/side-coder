@@ -1,0 +1,101 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import side_server
+
+
+class TestPatchAndIntegrity(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self._orig_root = side_server.ROOT_DIR
+        self._orig_proj = side_server.PROJECT_NAME
+        side_server.ROOT_DIR = self.root
+        side_server.PROJECT_NAME = "demo-proj"
+
+    def tearDown(self):
+        side_server.ROOT_DIR = self._orig_root
+        side_server.PROJECT_NAME = self._orig_proj
+        self._tmp.cleanup()
+
+    def test_parse_patch_tolerates_trailing_spaces(self):
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: a.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH   \n"
+            "x = 1\n"
+            "====  \n"
+            "x = 2\n"
+            ">>>> REPLACE\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        self.assertEqual(parsed["project"], "demo-proj")
+        self.assertEqual(len(parsed["operations"]), 1)
+        self.assertEqual(parsed["operations"][0]["blocks"][0]["replace"], "x = 2")
+
+    def test_apply_single_block_relaxed_and_ambiguous(self):
+        content = "def foo():  \n    return 1\n"
+        updated = side_server.apply_single_block(content, "def foo():\n    return 1", "def foo():\n    return 2")
+        self.assertIn("return 2", updated)
+
+        dup = "a = 1\na = 1\n"
+        with self.assertRaises(ValueError):
+            side_server.apply_single_block(dup, "a = 1", "a = 2")
+
+    def test_integrity_warnings_for_python_json_and_markdown(self):
+        py_warns = side_server.check_patch_integrity("bad.py", "PATCH", "", "def broken(:\n    pass\n")
+        self.assertTrue(any("Python syntax error" in w for w in py_warns))
+
+        json_warns = side_server.check_patch_integrity("bad.json", "FULL", "", '{"a": 1,}')
+        self.assertTrue(any("JSON syntax error" in w for w in json_warns))
+
+        old_md = "a" * 300
+        md_warns = side_server.check_patch_integrity("README.md", "FULL", old_md, "```bash\necho hi\n")
+        self.assertTrue(any("shrank by over 50%" in w for w in md_warns))
+        self.assertTrue(any("Unclosed Markdown code fence" in w for w in md_warns))
+
+    def test_mismatch_diagnostic_and_report_all_blocks(self):
+        target = self.root / "sample.py"
+        target.write_text(
+            "def alpha():\n"
+            "    value = 100\n"
+            "    return value\n"
+            "\n"
+            "def beta():\n"
+            "    name = 'ok'\n"
+            "    return name\n",
+            encoding="utf-8",
+        )
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: sample.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "def alpha():\n"
+            "    value = 999\n"
+            "====\n"
+            "def alpha():\n"
+            "    value = 200\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "def beta():\n"
+            "    name = 'bad'\n"
+            "====\n"
+            "def beta():\n"
+            "    name = 'good'\n"
+            ">>>> REPLACE\n"
+        )
+        res = side_server.preview_operations(raw)
+        item = res["items"][0]
+        self.assertFalse(item["ok"])
+        err = item["error"]
+        self.assertIn("Block #1 failed", err)
+        self.assertIn("Block #2 failed", err)
+        self.assertIn("closest to line 1, diverges at line 2", err)
+        self.assertIn("closest to line 5, diverges at line 6", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

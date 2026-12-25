@@ -1,0 +1,2402 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Side Coder - 本地代码工作台 (前后端分离版)
+用法:
+  python side_server.py --root D:\your_project
+  python side_server.py --root D:\your_project --port 8801 --no-open
+"""
+
+import argparse
+import difflib
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
+
+IGNORE_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv",
+    ".code_desk_bak", "dist", "build", ".idea", ".vscode", ".next"
+}
+IGNORE_FILES = {".code_desk.json", "projects.json"}
+CONFIG_FILENAME = ".code_desk.json"
+TRASH_DIR_NAME = ".code_desk_trash"
+IGNORE_DIRS.add(TRASH_DIR_NAME)
+MAX_BACKUPS = 30
+SENSITIVE_FILENAMES = {".env", "id_rsa", "id_ed25519", "id_dsa", "id_ecdsa"}
+SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx"}
+SAFE_ENV_NAMES = {".env.example", ".env.sample", ".env.template"}
+DANGEROUS_CMD_PATTERNS = [
+    r"(?:^|[;&|]\s*)rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+[/~\\]",
+    r"(?:^|[;&|]\s*)(?:del|erase)\s+.*(?:/s|/q)",
+    r"(?:^|[;&|]\s*)(?:rd|rmdir)\s+.*(?:/s|/q)",
+    r"(?:^|[;&|]\s*)(?:format|mkfs|fdisk|diskpart)\b",
+    r"(?:^|[;&|]\s*)(?:shutdown|reboot|halt|poweroff)\b",
+    r"(?:^|[;&|]\s*)dd\s+if=",
+    r":\(\)\s*\{\s*:\|:\s*&\s*\}\s*;",
+]
+REGISTRY_PATH: Path = Path(__file__).resolve().parent / "projects.json"
+HUB_DEFAULT_PORT = 49999
+PORT_RANGE_START = 50000
+PORT_RANGE_END = 65000
+MAX_FILE_SIZE = 512 * 1024  # 512KB，防止误点二进制大文件卡死页面
+
+STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+}
+
+ROOT_DIR: Path = Path.cwd().resolve()
+PROJECT_NAME: str = ROOT_DIR.name
+SESSION_TOKEN: str = secrets.token_urlsafe(24)
+
+
+def load_registry() -> dict:
+    if not REGISTRY_PATH.exists():
+        return {}
+    try:
+        data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_registry(registry: dict):
+    REGISTRY_PATH.write_text(
+        json.dumps(registry, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def print_registry():
+    registry = load_registry()
+    if not registry:
+        print("[Side Coder] No registered project aliases yet.")
+        print("Example: python side_server.py --root D:\\your_project --name projectA")
+        return
+    print(f"[Side Coder] Registered projects ({len(registry)}):")
+    for name, info in sorted(registry.items()):
+        port = info.get("port", "-")
+        root = info.get("root", "-")
+        print(f"  - {name:<16} port: {port:<6} path: {root}")
+
+
+def is_port_free(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def find_free_port(host: str = "127.0.0.1", excluded: set[int] | None = None) -> int:
+    skip = excluded or set()
+    for port in range(PORT_RANGE_START, PORT_RANGE_END + 1):
+        if port in skip:
+            continue
+        if is_port_free(port, host):
+            return port
+    raise RuntimeError(f"No free port available in range {PORT_RANGE_START}-{PORT_RANGE_END}.")
+
+
+def is_same_project_running(port: int, root_dir: Path, host: str = "127.0.0.1") -> bool:
+    try:
+        with urlopen(f"http://{host}:{port}/api/meta", timeout=0.6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return Path(data.get("root", "")).resolve() == root_dir
+    except Exception:
+        return False
+
+
+def stop_running_project(port: int, root_dir: Path | None = None, host: str = "127.0.0.1") -> bool:
+    if root_dir is not None and not is_same_project_running(port, root_dir, host):
+        return False
+    req = Request(
+        f"http://{host}:{port}/api/shutdown",
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=1.5) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def launch_in_background(root_dir: Path, port: int, project_name: str, host: str = "127.0.0.1") -> bool:
+    py_exe = Path(sys.executable)
+    if os.name == "nt":
+        pyw = py_exe.with_name("pythonw.exe")
+        if pyw.exists():
+            py_exe = pyw
+
+    cmd = [
+        str(py_exe),
+        str(Path(__file__).resolve()),
+        "--root", str(root_dir),
+        "--port", str(port),
+        "--project", project_name,
+        "--no-open",
+    ]
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            subprocess.DETACHED_PROCESS
+            | subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+        )
+    else:
+        kwargs["start_new_session"] = True
+
+    subprocess.Popen(cmd, **kwargs)
+    for _ in range(30):
+        if is_same_project_running(port, root_dir, host):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def load_project_config(root_dir: Path | None = None) -> dict:
+    cfg_path = (root_dir or ROOT_DIR) / CONFIG_FILENAME
+    if not cfg_path.exists():
+        return {}
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_project_config(updates: dict, root_dir: Path | None = None) -> dict:
+    target_root = root_dir or ROOT_DIR
+    cfg = load_project_config(target_root)
+    cfg.update(updates)
+    (target_root / CONFIG_FILENAME).write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return cfg
+
+
+def resolve_project_port(
+    root_dir: Path,
+    requested_port: int = 0,
+    preferred_port: int = 0,
+    excluded_ports: set[int] | None = None,
+) -> tuple[int, bool]:
+    """返回 (port, already_running)。首次启动写入 .code_desk.json，后续固定复用。"""
+    cfg_path = root_dir / CONFIG_FILENAME
+    saved_port = 0
+    if cfg_path.exists():
+        try:
+            saved_port = int(json.loads(cfg_path.read_text(encoding="utf-8")).get("port", 0))
+        except Exception:
+            saved_port = 0
+
+    skip = excluded_ports or set()
+    target_port = requested_port or preferred_port or saved_port
+    if target_port:
+        if is_same_project_running(target_port, root_dir):
+            return target_port, True
+        if (requested_port or target_port not in skip) and is_port_free(target_port):
+            if target_port != saved_port:
+                save_project_config({"port": target_port}, root_dir)
+            return target_port, False
+        if requested_port:
+            raise SystemExit(f"Error: requested port {requested_port} is already in use.")
+
+    new_port = find_free_port("127.0.0.1", excluded=excluded_ports)
+    save_project_config({"port": new_port}, root_dir)
+    return new_port, False
+
+
+def safe_resolve(rel_path: str) -> Path:
+    """将相对路径解析为 ROOT_DIR 内的绝对路径，越界则抛出 ValueError。"""
+    rel_clean = rel_path.strip().lstrip("/\\").replace("\\", "/")
+    target = (ROOT_DIR / rel_clean).resolve()
+    try:
+        target.relative_to(ROOT_DIR)
+    except ValueError:
+        raise ValueError(f"Path outside project root blocked: {rel_path}")
+    return target
+
+
+def is_sensitive_file(rel_path: str) -> bool:
+    name = Path(rel_path).name.lower()
+    if name in SAFE_ENV_NAMES:
+        return False
+    if name in SENSITIVE_FILENAMES or name.startswith(".env."):
+        return True
+    return Path(name).suffix.lower() in SENSITIVE_SUFFIXES
+
+
+def create_backup_dir() -> Path:
+    base = ROOT_DIR / ".code_desk_bak"
+    base.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    index = 0
+    while True:
+        path = base / f"{ts}_{index:04d}"
+        try:
+            path.mkdir(exist_ok=False)
+            return path
+        except FileExistsError:
+            index += 1
+
+
+def prune_old_backups(max_backups: int | None = None):
+    if max_backups is None:
+        max_backups = MAX_BACKUPS
+    bak_base = ROOT_DIR / ".code_desk_bak"
+    if not bak_base.exists():
+        return
+    dirs = sorted(p for p in bak_base.iterdir() if p.is_dir())
+    if len(dirs) > max_backups:
+        for old_dir in dirs[: len(dirs) - max_backups]:
+            shutil.rmtree(old_dir, ignore_errors=True)
+
+
+def load_ignore_patterns(root_dir: Path) -> list[tuple[str, bool]]:
+    patterns: list[tuple[str, bool]] = []
+    for name in (".gitignore", ".sidecoderignore", ".ignore"):
+        p = root_dir / name
+        if not p.is_file():
+            continue
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for raw in lines:
+            line = raw.strip()
+            if not line or line.startswith("#") or line.startswith("!"):
+                continue
+            line = line.replace("\\", "/")
+            dir_only = line.endswith("/")
+            line = line.strip("/")
+            if line.startswith("./"):
+                line = line[2:]
+            if line:
+                patterns.append((line, dir_only))
+    return patterns
+
+
+def is_ignored_path(rel_posix: str, name: str, is_dir: bool, patterns: list[tuple[str, bool]]) -> bool:
+    for pat, dir_only in patterns:
+        if dir_only and not is_dir:
+            continue
+        if "/" in pat:
+            if fnmatch.fnmatch(rel_posix, pat) or fnmatch.fnmatch(rel_posix, pat + "/*"):
+                return True
+        else:
+            if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_posix, pat):
+                return True
+    return False
+
+
+def list_project_entries() -> tuple[list[str], list[str]]:
+    files = []
+    dirs = []
+    ignore_patterns = load_ignore_patterns(ROOT_DIR)
+    for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
+        cur_dir = Path(dirpath)
+        kept_dirs = []
+        for dname in sorted(dirnames):
+            if dname in IGNORE_DIRS:
+                continue
+            rel_dir = (cur_dir / dname).relative_to(ROOT_DIR).as_posix()
+            if is_ignored_path(rel_dir, dname, True, ignore_patterns):
+                continue
+            kept_dirs.append(dname)
+            dirs.append(rel_dir)
+        dirnames[:] = kept_dirs
+        for fname in sorted(filenames):
+            if fname in IGNORE_FILES or is_sensitive_file(fname):
+                continue
+            full = cur_dir / fname
+            rel = full.relative_to(ROOT_DIR).as_posix()
+            if is_ignored_path(rel, fname, False, ignore_patterns):
+                continue
+            try:
+                if full.stat().st_size > MAX_FILE_SIZE:
+                    continue
+            except OSError:
+                continue
+            files.append(rel)
+    return files, dirs
+
+
+def create_project_entry(entry_type: str, rel_path: str) -> dict:
+    clean = rel_path.strip().strip("/\\").replace("\\", "/")
+    if not clean:
+        raise ValueError("Name cannot be empty.")
+    target = safe_resolve(clean)
+    if target.exists():
+        raise ValueError(f"File or directory already exists: {clean}")
+    if entry_type == "dir":
+        target.mkdir(parents=True, exist_ok=False)
+    elif entry_type == "file":
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("", encoding="utf-8", newline="\n")
+    else:
+        raise ValueError(f"Unsupported entry type: {entry_type}")
+    return {"type": entry_type, "path": target.relative_to(ROOT_DIR).as_posix()}
+
+
+def rename_project_entry(old_rel: str, new_rel: str) -> dict:
+    old_clean = old_rel.strip().strip("/\\").replace("\\", "/")
+    new_clean = new_rel.strip().strip("/\\").replace("\\", "/")
+    if not old_clean or not new_clean:
+        raise ValueError("Both old and new paths are required.")
+    old_target = safe_resolve(old_clean)
+    new_target = safe_resolve(new_clean)
+    if old_target == ROOT_DIR or new_target == ROOT_DIR:
+        raise ValueError("Cannot rename the project root directory.")
+    if not old_target.exists():
+        raise FileNotFoundError(f"Target not found: {old_clean}")
+    if old_target == new_target:
+        return {"old_path": old_clean, "new_path": new_clean}
+    if new_target.exists():
+        raise ValueError(f"Destination already exists: {new_clean}")
+    if old_target.is_dir():
+        try:
+            new_target.relative_to(old_target)
+            raise ValueError("Cannot move a folder into itself.")
+        except ValueError as e:
+            if "Cannot move a folder" in str(e):
+                raise
+    new_target.parent.mkdir(parents=True, exist_ok=True)
+    old_target.rename(new_target)
+    return {
+        "old_path": old_clean,
+        "new_path": new_target.relative_to(ROOT_DIR).as_posix(),
+    }
+
+
+def _move_target_to_trash(target: Path, norm_rel: str) -> str:
+    trash_base = ROOT_DIR / TRASH_DIR_NAME
+    trash_base.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    idx = 0
+    while True:
+        item_id = f"{ts}_{idx:04d}"
+        item_dir = trash_base / item_id
+        try:
+            item_dir.mkdir(exist_ok=False)
+            break
+        except FileExistsError:
+            idx += 1
+    is_dir = target.is_dir()
+    shutil.move(str(target), str(item_dir / "payload"))
+    meta = {
+        "id": item_id,
+        "path": norm_rel,
+        "is_dir": is_dir,
+        "deleted_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    (item_dir / "_meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return item_id
+
+
+def list_trash_items() -> list[dict]:
+    trash_base = ROOT_DIR / TRASH_DIR_NAME
+    if not trash_base.exists():
+        return []
+    items = []
+    for p in sorted(trash_base.iterdir(), reverse=True):
+        if not p.is_dir():
+            continue
+        meta_path = p / "_meta.json"
+        if not meta_path.is_file():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict) and meta.get("path"):
+                items.append(meta)
+        except Exception:
+            continue
+    return items
+
+
+def restore_trash_item(trash_id: str) -> dict:
+    tid = str(trash_id or "").strip()
+    if not tid or "/" in tid or "\\" in tid or ".." in tid:
+        raise ValueError("Invalid trash entry ID.")
+    item_dir = ROOT_DIR / TRASH_DIR_NAME / tid
+    meta_path = item_dir / "_meta.json"
+    payload = item_dir / "payload"
+    if not meta_path.is_file() or not payload.exists():
+        raise FileNotFoundError(f"Trash entry not found or corrupted: {tid}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    rel_path = str(meta.get("path", "")).strip()
+    dst = safe_resolve(rel_path)
+    if dst.exists():
+        raise ValueError(f"Cannot restore because destination already exists: {rel_path}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(payload), str(dst))
+    shutil.rmtree(item_dir, ignore_errors=True)
+    return {"ok": True, "restored": rel_path, "id": tid}
+
+
+def empty_trash(trash_id: str | None = None) -> dict:
+    trash_base = ROOT_DIR / TRASH_DIR_NAME
+    if not trash_base.exists():
+        return {"ok": True, "removed": 0}
+    if trash_id:
+        tid = str(trash_id).strip()
+        if not tid or "/" in tid or "\\" in tid or ".." in tid:
+            raise ValueError("Invalid trash entry ID.")
+        item_dir = trash_base / tid
+        if not item_dir.exists():
+            raise FileNotFoundError(f"Trash entry not found: {tid}")
+        shutil.rmtree(item_dir)
+        return {"ok": True, "removed": 1}
+    count = 0
+    for p in list(trash_base.iterdir()):
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+            count += 1
+    return {"ok": True, "removed": count}
+
+
+def delete_project_entry(rel_path: str) -> dict:
+    clean = rel_path.strip().strip("/\\").replace("\\", "/")
+    if not clean:
+        raise ValueError("Path cannot be empty.")
+    target = safe_resolve(clean)
+    if target == ROOT_DIR:
+        raise ValueError("Cannot delete the project root directory.")
+    if not target.exists():
+        raise FileNotFoundError(f"Target not found: {clean}")
+
+    bak_root = create_backup_dir()
+    bak_target = bak_root / target.relative_to(ROOT_DIR)
+    bak_target.parent.mkdir(parents=True, exist_ok=True)
+
+    if target.is_dir():
+        shutil.copytree(target, bak_target)
+    else:
+        shutil.copy2(target, bak_target)
+    _move_target_to_trash(target, target.relative_to(ROOT_DIR).as_posix())
+
+    manifest = {"written": [], "created": [], "deleted": [clean]}
+    (bak_root / "_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    prune_old_backups()
+    return {"deleted": clean, "backup_dir": str(bak_root.relative_to(ROOT_DIR))}
+
+
+def _calc_dir_hash(target: Path) -> str:
+    h = hashlib.sha256()
+    h.update(b"DIR\n")
+    for dirpath, dirnames, filenames in os.walk(target):
+        dirnames.sort()
+        filenames.sort()
+        cur = Path(dirpath)
+        rel_dir = cur.relative_to(target).as_posix()
+        h.update(f"D:{rel_dir}\n".encode("utf-8", errors="replace"))
+        for fname in filenames:
+            fpath = cur / fname
+            rel_f = fpath.relative_to(target).as_posix()
+            try:
+                st = fpath.stat()
+                h.update(f"F:{rel_f}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8", errors="replace"))
+                if st.st_size <= 2 * 1024 * 1024:
+                    h.update(fpath.read_bytes())
+            except OSError:
+                h.update(f"E:{rel_f}\n".encode("utf-8", errors="replace"))
+    return h.hexdigest()
+
+
+def calc_file_hash(target: Path) -> str:
+    if not target.exists():
+        return ""
+    if target.is_dir():
+        return _calc_dir_hash(target)
+    if not target.is_file():
+        return ""
+    return hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def read_text_file(rel_path: str) -> str:
+    if is_sensitive_file(rel_path):
+        raise ValueError(f"Blocked reading sensitive file (to prevent secret leakage to AI): {rel_path}")
+    target = safe_resolve(rel_path)
+    if not target.exists():
+        raise FileNotFoundError(f"File not found: {rel_path}")
+    return target.read_text(encoding="utf-8", errors="replace")
+
+
+def parse_patch_payload(raw_text: str) -> dict:
+    """
+    解析约定格式：
+    PROJECT: xxx (可选)
+    FILE: path/to/file.py
+    MODE: PATCH | FULL | DELETE
+    <<<< SEARCH
+    ...
+    ====
+    ...
+    >>>> REPLACE
+    """
+    text = raw_text.replace("\r\n", "\n")
+    text = re.sub(r"^```[a-zA-Z0-9_-]*\n", "", text.strip())
+    text = re.sub(r"\n```$", "", text.strip())
+
+    proj_match = re.search(r"^PROJECT:\s*(.+)$", text, flags=re.MULTILINE)
+    declared_project = proj_match.group(1).strip() if proj_match else None
+
+    file_splits = list(re.finditer(r"^FILE:\s*(.+)$", text, flags=re.MULTILINE))
+    if not file_splits:
+        raise ValueError("No FILE: marker found. Please check the patch format.")
+
+    operations = []
+    for idx, m in enumerate(file_splits):
+        file_path = m.group(1).strip()
+        start = m.end()
+        end = file_splits[idx + 1].start() if idx + 1 < len(file_splits) else len(text)
+        section = text[start:end].strip()
+
+        mode_match = re.search(r"^MODE:\s*(PATCH|FULL|DELETE)\s*$", section, flags=re.MULTILINE | re.IGNORECASE)
+        mode = mode_match.group(1).upper() if mode_match else "PATCH"
+        body = section[mode_match.end():].lstrip("\n") if mode_match else section
+
+        if mode == "DELETE":
+            operations.append({
+                "file": file_path,
+                "mode": "DELETE",
+                "full_content": None,
+                "blocks": []
+            })
+        elif mode == "FULL":
+            operations.append({
+                "file": file_path,
+                "mode": "FULL",
+                "full_content": body,
+                "blocks": []
+            })
+        else:
+            block_pattern = re.compile(
+                r"<<<<\s*SEARCH[ \t]*\n(.*?)\n====[ \t]*\n(.*?)\n>>>>\s*REPLACE",
+                flags=re.DOTALL
+            )
+            blocks = [
+                {"search": b.group(1), "replace": b.group(2)}
+                for b in block_pattern.finditer(body)
+            ]
+            if not blocks:
+                raise ValueError(f"File {file_path} is in PATCH mode, but no valid SEARCH/REPLACE block was found.")
+            operations.append({
+                "file": file_path,
+                "mode": "PATCH",
+                "full_content": None,
+                "blocks": blocks
+            })
+
+    return {"project": declared_project, "operations": operations}
+
+
+def apply_single_block(content: str, search: str, replace: str) -> str:
+    """先精确匹配，失败则退回忽略行尾空格的按行宽松匹配。"""
+    norm_content = content.replace("\r\n", "\n")
+    norm_search = search.replace("\r\n", "\n")
+    norm_replace = replace.replace("\r\n", "\n")
+
+    count = norm_content.count(norm_search)
+    if count == 1:
+        return norm_content.replace(norm_search, norm_replace, 1)
+    if count > 1:
+        raise ValueError("SEARCH block matched multiple locations. Add more context lines to disambiguate.")
+
+    c_lines = norm_content.split("\n")
+    s_lines = norm_search.split("\n")
+    r_lines = norm_replace.split("\n")
+    s_stripped = [line.rstrip() for line in s_lines]
+
+    matches = []
+    n_s = len(s_lines)
+    for i in range(len(c_lines) - n_s + 1):
+        window = [c_lines[i + j].rstrip() for j in range(n_s)]
+        if window == s_stripped:
+            matches.append(i)
+
+    if len(matches) == 1:
+        idx = matches[0]
+        new_lines = c_lines[:idx] + r_lines + c_lines[idx + n_s:]
+        return "\n".join(new_lines)
+    if len(matches) > 1:
+        raise ValueError("Loose match hit multiple locations. Add more context lines.")
+
+    diag = _diagnose_search_mismatch(c_lines, s_lines)
+    if diag:
+        raise ValueError(f"SEARCH block not found in file. ({diag})")
+    raise ValueError("SEARCH block not found in file.")
+
+
+def _diagnose_search_mismatch(c_lines: list[str], s_lines: list[str]) -> str:
+    """找到原文件中最接近 SEARCH 块的位置，并定位首个不一致的行与列。"""
+    if not c_lines or not s_lines:
+        return ""
+    n_c = len(c_lines)
+    n_s = len(s_lines)
+    c_stripped = [line.rstrip() for line in c_lines]
+    s_stripped = [line.rstrip() for line in s_lines]
+    s_text = "\n".join(s_stripped)
+
+    best_idx = 0
+    best_ratio = 0.0
+    max_start = max(1, n_c - n_s + 1)
+    for i in range(max_start):
+        window = c_stripped[i:i + n_s]
+        sm = difflib.SequenceMatcher(None, s_text, "\n".join(window))
+        if sm.quick_ratio() <= best_ratio:
+            continue
+        r = sm.ratio()
+        if r > best_ratio:
+            best_ratio = r
+            best_idx = i
+
+    if best_ratio < 0.35:
+        return ""
+
+    window = c_stripped[best_idx:best_idx + n_s]
+    diff_offset = 0
+    for j in range(max(len(s_stripped), len(window))):
+        s_line = s_stripped[j] if j < len(s_stripped) else "<EOF>"
+        c_line = window[j] if j < len(window) else "<EOF>"
+        if s_line != c_line:
+            diff_offset = j
+            break
+
+    file_lineno = best_idx + diff_offset + 1
+    s_line = s_stripped[diff_offset] if diff_offset < len(s_stripped) else "<EOF>"
+    c_line = window[diff_offset] if diff_offset < len(window) else "<EOF>"
+
+    col = 1
+    for ch_s, ch_c in zip(s_line, c_line):
+        if ch_s != ch_c:
+            break
+        col += 1
+
+    def _clip(text: str, limit: int = 80) -> str:
+        t = text.strip()
+        return t if len(t) <= limit else t[:limit] + "…"
+
+    return (
+        f"closest to line {best_idx + 1}, diverges at line {file_lineno} col {col}: "
+        f"file has `{_clip(c_line)}`, patch has `{_clip(s_line)}`"
+    )
+
+
+def check_patch_integrity(rel_path: str, mode: str, old_content: str, new_content: str) -> list[str]:
+    warnings: list[str] = []
+    lower = rel_path.lower()
+    if mode == "FULL":
+        if len(old_content) >= 200 and len(new_content) < len(old_content) * 0.5:
+            warnings.append("File length shrank by over 50% in FULL mode; verify content is not truncated.")
+        if lower.endswith(".md"):
+            fence_count = sum(1 for line in new_content.splitlines() if re.match(r"^\s*(?:```|~~~)", line))
+            if fence_count % 2 == 1:
+                warnings.append("Unclosed Markdown code fence detected; output may be truncated.")
+        if re.search(
+            r"(?:#|//|/\*)\s*(?:\.\.\.|…|其余.*省略|此处省略|省略.*代码|rest of .* omitted)",
+            new_content,
+            flags=re.IGNORECASE,
+        ):
+            warnings.append("Placeholder omission comment detected; please inspect the diff carefully.")
+    if lower.endswith(".py"):
+        try:
+            compile(new_content, rel_path, "exec")
+        except SyntaxError as e:
+            warnings.append(f"Python syntax error (line {e.lineno or '?'}): {e.msg}")
+    elif lower.endswith(".json"):
+        try:
+            json.loads(new_content)
+        except json.JSONDecodeError as e:
+            warnings.append(f"JSON syntax error (line {e.lineno}): {e.msg}")
+    return warnings
+
+
+def _format_size(num_bytes: int) -> str:
+    val = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024 or unit == "GB":
+            return f"{int(val)} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024
+    return f"{val:.1f} GB"
+
+
+def _summarize_dir_for_delete(target: Path, rel_path: str, max_scan: int = 10000) -> list[str]:
+    file_count = 0
+    dir_count = 0
+    total_bytes = 0
+    samples: list[str] = []
+    capped = False
+    for dirpath, dirnames, filenames in os.walk(target):
+        dir_count += len(dirnames)
+        for fname in filenames:
+            file_count += 1
+            fpath = Path(dirpath) / fname
+            try:
+                total_bytes += fpath.stat().st_size
+            except OSError:
+                pass
+            if len(samples) < 10:
+                samples.append(fpath.relative_to(target).as_posix())
+            if file_count + dir_count >= max_scan:
+                capped = True
+                break
+        if capped:
+            break
+    suffix = "+" if capped else ""
+    lines = [
+        f"--- a/{rel_path}/",
+        "+++ /dev/null",
+        f"-[Move to Trash: entire directory {rel_path}/]",
+        f"-  Files: {file_count}{suffix} | Subdirs: {dir_count}{suffix} | Total size: {_format_size(total_bytes)}{suffix}",
+    ]
+    if samples:
+        lines.append("-  Sample contents:")
+        for s in samples:
+            lines.append(f"-    • {s}")
+        if file_count > len(samples) or capped:
+            lines.append(f"-    … and {file_count}{suffix} files total")
+    return lines
+
+
+def _validate_operation_path_conflicts(ops: list[dict]):
+    normalized: list[tuple[str, str]] = []
+    for op in ops:
+        raw_file = str(op.get("file") or "").strip()
+        if not raw_file:
+            continue
+        try:
+            norm = safe_resolve(raw_file).relative_to(ROOT_DIR).as_posix()
+        except Exception:
+            continue
+        mode = str(op.get("mode") or "").upper()
+        normalized.append((norm, mode))
+
+    delete_paths = [p for p, m in normalized if m == "DELETE"]
+    for del_path in delete_paths:
+        prefix = del_path + "/"
+        for other_path, _ in normalized:
+            if other_path.startswith(prefix):
+                raise ValueError(
+                    f"Patch path conflict: {del_path} is marked for DELETE, while {other_path} is also modified. "
+                    "Split into two patches or delete individual files instead."
+                )
+
+
+def preview_operations(raw_text: str) -> dict:
+    parsed = parse_patch_payload(raw_text)
+    _validate_operation_path_conflicts(parsed["operations"])
+    declared_project = parsed["project"]
+    project_warning = None
+    if declared_project and declared_project != PROJECT_NAME:
+        project_warning = f"Project mismatch! Patch declares '{declared_project}', but current workspace is '{PROJECT_NAME}'."
+
+    results = []
+    for op in parsed["operations"]:
+        rel_path = op["file"]
+        item = {
+            "file": rel_path,
+            "mode": op["mode"],
+            "ok": False,
+            "error": None,
+            "warnings": [],
+            "diff": [],
+            "new_content": None,
+            "is_new_file": False,
+            "base_hash": None,
+        }
+        try:
+            target = safe_resolve(rel_path)
+            item["base_hash"] = calc_file_hash(target)
+            if op["mode"] == "DELETE":
+                if target == ROOT_DIR:
+                    raise ValueError("Cannot delete the project root directory.")
+                if not target.exists():
+                    raise FileNotFoundError(f"Target not found, cannot move to trash: {rel_path}")
+                if target.is_dir():
+                    diff_lines = _summarize_dir_for_delete(target, rel_path)
+                else:
+                    old_content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                    diff_lines = list(difflib.unified_diff(
+                        old_content.splitlines(),
+                        [],
+                        fromfile=f"a/{rel_path}",
+                        tofile="/dev/null",
+                        lineterm=""
+                    ))
+                item["ok"] = True
+                item["diff"] = diff_lines
+                item["new_content"] = None
+            else:
+                if target.exists():
+                    old_content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                else:
+                    if op["mode"] == "FULL":
+                        old_content = ""
+                        item["is_new_file"] = True
+                    else:
+                        raise FileNotFoundError(f"Target file not found, cannot apply PATCH: {rel_path}")
+
+                if op["mode"] == "FULL":
+                    new_content = op["full_content"].replace("\r\n", "\n")
+                else:
+                    new_content = old_content
+                    block_errors = []
+                    for idx, blk in enumerate(op["blocks"], 1):
+                        try:
+                            new_content = apply_single_block(new_content, blk["search"], blk["replace"])
+                        except ValueError as e:
+                            block_errors.append(f"Block #{idx} failed: {e}")
+                    if block_errors:
+                        raise ValueError("\n".join(block_errors))
+
+                diff_lines = list(difflib.unified_diff(
+                    old_content.splitlines(),
+                    new_content.splitlines(),
+                    fromfile=f"a/{rel_path}",
+                    tofile=f"b/{rel_path}",
+                    lineterm=""
+                ))
+                item["ok"] = True
+                item["warnings"] = check_patch_integrity(rel_path, op["mode"], old_content, new_content)
+                item["diff"] = diff_lines
+                item["new_content"] = new_content
+        except Exception as e:
+            item["error"] = str(e)
+        results.append(item)
+
+    return {
+        "project_warning": project_warning,
+        "items": results
+    }
+
+
+def backup_and_write(changes: list[dict]) -> dict:
+    _validate_operation_path_conflicts(changes)
+    for ch in changes:
+        expected_hash = ch.get("base_hash")
+        if expected_hash is not None:
+            rel_path = ch["file"]
+            target = safe_resolve(rel_path)
+            if calc_file_hash(target) != expected_hash:
+                raise ValueError(f"Write conflict: {rel_path} was modified externally after preview. Please preview again.")
+    if not changes:
+        return {"written": [], "backup_dir": None}
+    bak_root = create_backup_dir()
+    written = []
+    created = []
+    deleted = []
+    touched = []
+    seen: set[str] = set()
+
+    try:
+        for ch in changes:
+            rel_path = ch["file"]
+            mode = str(ch.get("mode") or "").upper()
+            target = safe_resolve(rel_path)
+            norm_rel = target.relative_to(ROOT_DIR).as_posix()
+            if mode == "DELETE":
+                if target == ROOT_DIR:
+                    raise ValueError("Cannot delete the project root directory.")
+                if not target.exists():
+                    raise FileNotFoundError(f"Target not found, cannot move to trash: {rel_path}")
+                if norm_rel not in seen:
+                    seen.add(norm_rel)
+                    bak_path = bak_root / norm_rel
+                    bak_path.parent.mkdir(parents=True, exist_ok=True)
+                    if target.is_dir():
+                        shutil.copytree(target, bak_path)
+                    else:
+                        shutil.copy2(target, bak_path)
+                    touched.append(norm_rel)
+                _move_target_to_trash(target, norm_rel)
+                if norm_rel not in deleted:
+                    deleted.append(norm_rel)
+                continue
+            new_content = ch["new_content"]
+            if norm_rel not in seen:
+                seen.add(norm_rel)
+                if target.exists():
+                    bak_path = bak_root / norm_rel
+                    bak_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target, bak_path)
+                else:
+                    created.append(norm_rel)
+                touched.append(norm_rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(new_content, encoding="utf-8", newline="\n")
+            if norm_rel not in written:
+                written.append(norm_rel)
+        if written or deleted:
+            after_hashes = {
+                rel_path: calc_file_hash(safe_resolve(rel_path))
+                for rel_path in written
+            }
+            manifest = {
+                "written": written,
+                "created": created,
+                "deleted": deleted,
+                "after_hashes": after_hashes,
+            }
+            (bak_root / "_manifest.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+    except Exception as write_err:
+        created_set = set(created)
+        rollback_errors = []
+        for rel_path in reversed(touched):
+            try:
+                target = safe_resolve(rel_path)
+                if rel_path in created_set:
+                    if target.exists():
+                        target.unlink()
+                else:
+                    bak_path = bak_root / target.relative_to(ROOT_DIR)
+                    if bak_path.exists():
+                        if bak_path.is_dir():
+                            if target.exists() and not target.is_dir():
+                                target.unlink()
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copytree(bak_path, target, dirs_exist_ok=True)
+                        else:
+                            if target.exists() and target.is_dir():
+                                shutil.rmtree(target)
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(bak_path, target)
+            except Exception as rb_err:
+                rollback_errors.append(f"{rel_path} ({rb_err})")
+        if rollback_errors:
+            manifest = {
+                "written": written,
+                "created": created,
+                "rollback_failed": rollback_errors,
+            }
+            try:
+                (bak_root / "_manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                pass
+            bak_rel = str(bak_root.relative_to(ROOT_DIR))
+            raise RuntimeError(
+                f"Write failed ({write_err}) and auto-rollback partially failed: {', '.join(rollback_errors)}. "
+                f"Backup preserved at {bak_rel} (use rollback.py to recover)."
+            ) from write_err
+        if bak_root.exists():
+            shutil.rmtree(bak_root, ignore_errors=True)
+        raise
+
+    # _manifest.json 已在 try 块内随写入事务一并落盘
+
+    if written or deleted:
+        prune_old_backups()
+    return {
+        "written": written,
+        "deleted": deleted,
+        "backup_dir": str(bak_root.relative_to(ROOT_DIR)) if (written or deleted) else None,
+    }
+
+
+def undo_last_change(force: bool = False) -> dict:
+    bak_base = ROOT_DIR / ".code_desk_bak"
+    if not bak_base.exists():
+        raise ValueError("No backup available to undo.")
+    dirs = sorted(p for p in bak_base.iterdir() if p.is_dir())
+    if not dirs:
+        raise ValueError("No backup available to undo.")
+
+    latest_dir = dirs[-1]
+    restored = []
+    deleted = []
+    manifest = {}
+
+    manifest_path = latest_dir / "_manifest.json"
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
+
+    if not force:
+        after_hashes = manifest.get("after_hashes") or {}
+        created_set = set(manifest.get("created") or [])
+        conflicts = []
+        for rel_path, expected_hash in after_hashes.items():
+            target = safe_resolve(rel_path)
+            cur_hash = calc_file_hash(target)
+            if cur_hash != expected_hash:
+                if rel_path in created_set and not target.exists():
+                    continue
+                bak_path = latest_dir / target.relative_to(ROOT_DIR)
+                if bak_path.is_file() and cur_hash == calc_file_hash(bak_path):
+                    continue
+                conflicts.append(rel_path)
+        for rel_path in manifest.get("deleted") or []:
+            target = safe_resolve(rel_path)
+            if target.exists() and rel_path not in conflicts:
+                bak_path = latest_dir / target.relative_to(ROOT_DIR)
+                if target.is_file() and bak_path.is_file() and calc_file_hash(target) == calc_file_hash(bak_path):
+                    continue
+                conflicts.append(rel_path)
+        if conflicts:
+            raise ValueError(
+                f"Undo conflict: the following paths were modified or recreated externally ({', '.join(conflicts)}). Undo aborted to avoid overwriting external changes."
+            )
+
+    errors = []
+    for rel_path in manifest.get("created", []):
+        try:
+            target = safe_resolve(rel_path)
+            if target.exists():
+                target.unlink()
+                deleted.append(rel_path)
+        except Exception as e:
+            errors.append(f"Failed to remove created file {rel_path} ({e})")
+
+    for dirpath, dirnames, filenames in os.walk(latest_dir):
+        for dname in dirnames:
+            src_dir = Path(dirpath) / dname
+            rel_dir = src_dir.relative_to(latest_dir)
+            try:
+                dst_dir = safe_resolve(rel_dir.as_posix())
+                dst_dir.mkdir(parents=True, exist_ok=True)
+            except Exception as e:
+                errors.append(f"Failed to restore directory {rel_dir.as_posix()} ({e})")
+        for fname in filenames:
+            if fname == "_manifest.json":
+                continue
+            src = Path(dirpath) / fname
+            rel = src.relative_to(latest_dir)
+            try:
+                dst = safe_resolve(rel.as_posix())
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                restored.append(rel.as_posix())
+            except Exception as e:
+                errors.append(f"Failed to restore file {rel.as_posix()} ({e})")
+
+    if errors:
+        bak_rel = str(latest_dir.relative_to(ROOT_DIR))
+        raise RuntimeError(
+            f"Undo partially failed: {'; '.join(errors)}. Backup preserved at {bak_rel}; release locked files and retry."
+        )
+    shutil.rmtree(latest_dir)
+    return {"restored": restored, "deleted": deleted, "backup_id": latest_dir.name}
+
+
+def run_git_cmd(args: list[str], timeout: int = 25, strip: bool = True) -> tuple[int, str, str]:
+    kwargs: dict = {
+        "cwd": str(ROOT_DIR),
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(["git", *args], **kwargs)
+        out = proc.stdout.strip() if strip else proc.stdout
+        err = proc.stderr.strip() if strip else proc.stderr
+        return proc.returncode, out, err
+    except FileNotFoundError:
+        raise ValueError("git command not found. Please install Git and add it to PATH.")
+    except subprocess.TimeoutExpired:
+        raise ValueError("Git operation timed out. Please check your network or proxy settings.")
+
+
+def _is_tool_internal_path(path_str: str) -> bool:
+    clean = path_str.strip().strip('"').replace("\\", "/")
+    if " -> " in clean:
+        clean = clean.split(" -> ")[-1].strip().strip('"')
+    while clean.startswith("./"):
+        clean = clean.removeprefix("./")
+    return (
+        clean == ".code_desk.json"
+        or clean == ".code_desk_bak"
+        or clean.startswith(".code_desk_bak/")
+        or clean == TRASH_DIR_NAME
+        or clean.startswith(TRASH_DIR_NAME + "/")
+    )
+
+
+def get_git_status() -> dict:
+    rc, out, _ = run_git_cmd(["rev-parse", "--is-inside-work-tree"], timeout=8)
+    if rc != 0 or out != "true":
+        return {
+            "is_repo": False,
+            "message": "This directory is not a Git repository (run `git init` in terminal first).",
+        }
+
+    rc_b, branch, _ = run_git_cmd(["rev-parse", "--abbrev-ref", "HEAD"], timeout=8)
+    if rc_b != 0 or not branch:
+        _, branch, _ = run_git_cmd(["symbolic-ref", "--short", "HEAD"], timeout=8)
+    branch = branch or "(unnamed branch)"
+
+    _, remote_out, _ = run_git_cmd(["remote"], timeout=8)
+    remotes = [r.strip() for r in remote_out.splitlines() if r.strip()]
+    remote_url = ""
+    if remotes:
+        rc_u, url_out, _ = run_git_cmd(["remote", "get-url", remotes[0]], timeout=5)
+        if rc_u == 0:
+            remote_url = url_out
+    _, user_name, _ = run_git_cmd(["config", "user.name"], timeout=5)
+    _, user_email, _ = run_git_cmd(["config", "user.email"], timeout=5)
+
+    rc_s, status_out, err_s = run_git_cmd(
+        ["status", "--porcelain", "-z", "-uall"], timeout=10, strip=False
+    )
+    if rc_s != 0:
+        raise ValueError(err_s.strip() or "Failed to get git status.")
+
+    changes = []
+    items = []
+    entries = status_out.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        code = entry[:2]
+        path_str = entry[3:]
+        old_path = None
+        if code[0] in ("R", "C") and i < len(entries):
+            old_path = entries[i]
+            i += 1
+        if _is_tool_internal_path(path_str) and (not old_path or _is_tool_internal_path(old_path)):
+            continue
+        raw_line = f"{code} {old_path} -> {path_str}" if old_path else f"{code} {path_str}"
+        changes.append(raw_line)
+        item = {"status": code.strip() or "M", "path": path_str, "raw": raw_line}
+        if old_path:
+            item["old_path"] = old_path
+        items.append(item)
+
+    return {
+        "is_repo": True,
+        "branch": branch,
+        "has_remote": len(remotes) > 0,
+        "remotes": remotes,
+        "remote_url": remote_url,
+        "user_name": user_name,
+        "user_email": user_email,
+        "changes": changes,
+        "items": items,
+    }
+
+
+def git_commit_and_push(message: str, push: bool = False, files: list[str] | None = None) -> dict:
+    msg = message.strip()
+    status = get_git_status()
+    if not status.get("is_repo"):
+        raise ValueError(status.get("message", "Current directory is not a Git repository."))
+
+    committed = False
+    if files is not None:
+        selected = [f for f in files if isinstance(f, str) and f.strip() and not _is_tool_internal_path(f)]
+        if selected:
+            if not msg:
+                raise ValueError("Commit message is required.")
+            to_add = []
+            for f in selected:
+                if (ROOT_DIR / f).exists():
+                    to_add.append(f)
+                else:
+                    rc_ls, _, _ = run_git_cmd(["ls-files", "--error-unmatch", "--", f], timeout=5)
+                    if rc_ls == 0:
+                        to_add.append(f)
+            if to_add:
+                rc_add, _, err_add = run_git_cmd(["add", "-A", "--", *to_add], timeout=15)
+                if rc_add != 0:
+                    raise ValueError(f"git add failed: {err_add}")
+            rc_c, out_c, err_c = run_git_cmd(["commit", "-m", msg, "--only", "--", *selected], timeout=15)
+            if rc_c != 0:
+                raise ValueError(f"git commit failed: {err_c or out_c}")
+            committed = True
+        elif not push:
+            raise ValueError("No files selected to commit.")
+    else:
+        rc_add, _, err_add = run_git_cmd(
+            [
+                "add", "-A", "--", ".",
+                ":(exclude).code_desk_bak",
+                f":(exclude){TRASH_DIR_NAME}",
+                ":(exclude).code_desk.json",
+            ],
+            timeout=15,
+        )
+        if rc_add != 0:
+            raise ValueError(f"git add failed: {err_add}")
+        _, staged_out, _ = run_git_cmd(["diff", "--cached", "--name-only"], timeout=10)
+        if staged_out.strip():
+            if not msg:
+                raise ValueError("Commit message is required.")
+            rc_c, out_c, err_c = run_git_cmd(["commit", "-m", msg], timeout=15)
+            if rc_c != 0:
+                raise ValueError(f"git commit failed: {err_c or out_c}")
+            committed = True
+        elif not push:
+            raise ValueError("Working tree is clean; nothing to commit.")
+
+    pushed = False
+    if push:
+        if not status.get("has_remote"):
+            raise ValueError("No remote repository configured; cannot push.")
+        rc_p, out_p, err_p = run_git_cmd(["push"], timeout=30)
+        if rc_p != 0 and ("no upstream branch" in (err_p or "").lower() or "set-upstream" in (err_p or "").lower()):
+            remote_name = (status.get("remotes") or ["origin"])[0]
+            branch_name = status.get("branch") or "main"
+            rc_p, out_p, err_p = run_git_cmd(["push", "-u", remote_name, branch_name], timeout=30)
+        if rc_p != 0:
+            prefix = "Committed locally, but push failed: " if committed else "Push failed: "
+            raise ValueError(f"{prefix}{err_p or out_p}")
+        pushed = True
+
+    return {
+        "ok": True,
+        "committed": committed,
+        "pushed": pushed,
+        "branch": status.get("branch", ""),
+    }
+
+
+def git_set_remote(url: str, name: str = "origin") -> dict:
+    clean_url = str(url or "").strip()
+    remote_name = str(name or "origin").strip() or "origin"
+    if not clean_url:
+        raise ValueError("Remote repository URL is required.")
+    status = get_git_status()
+    if not status.get("is_repo"):
+        raise ValueError(status.get("message", "Current directory is not a Git repository."))
+    remotes = status.get("remotes") or []
+    if remote_name in remotes:
+        rc, out, err = run_git_cmd(["remote", "set-url", remote_name, clean_url], timeout=10)
+    else:
+        rc, out, err = run_git_cmd(["remote", "add", remote_name, clean_url], timeout=10)
+    if rc != 0:
+        raise ValueError(err or out or "Failed to configure Git remote.")
+    return {"ok": True, "name": remote_name, "url": clean_url}
+
+
+MAX_CMD_OUTPUT_LINES = 200
+MAX_CMD_OUTPUT_CHARS = 20000
+
+
+def _trim_output(text: str) -> tuple[str, bool]:
+    truncated = False
+    lines = text.splitlines()
+    if len(lines) > MAX_CMD_OUTPUT_LINES:
+        lines = lines[-MAX_CMD_OUTPUT_LINES:]
+        truncated = True
+    joined = "\n".join(lines)
+    if len(joined) > MAX_CMD_OUTPUT_CHARS:
+        joined = joined[-MAX_CMD_OUTPUT_CHARS:]
+        truncated = True
+    return joined, truncated
+
+
+def _decode_cmd_bytes(data: bytes | str | None) -> str:
+    if not data:
+        return ""
+    if isinstance(data, str):
+        return data
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    decoded_lines: list[str] = []
+    for line in data.splitlines(keepends=True):
+        try:
+            decoded_lines.append(line.decode("utf-8"))
+            continue
+        except UnicodeDecodeError:
+            pass
+        if os.name == "nt":
+            m = re.match(rb"^(?:[A-Za-z]:)?[^:\r\n]+:", line)
+            if m:
+                prefix = line[:m.end()].decode("gb18030", errors="replace")
+                rest = line[m.end():]
+                try:
+                    suffix = rest.decode("utf-8")
+                except UnicodeDecodeError:
+                    suffix = rest.decode("gb18030", errors="replace")
+                decoded_lines.append(prefix + suffix)
+                continue
+        decoded_lines.append(line.decode("gb18030", errors="replace"))
+    return "".join(decoded_lines)
+
+
+def run_project_command(command: str, timeout: int = 30) -> dict:
+    cmd = command.strip()
+    if not cmd:
+        raise ValueError("Please enter a command to run, e.g. pytest or python -m py_compile side_server.py")
+    for pat in DANGEROUS_CMD_PATTERNS:
+        if re.search(pat, cmd, flags=re.IGNORECASE):
+            raise ValueError(f"Security block: dangerous command pattern rejected -> {cmd}")
+    timeout = max(1, min(int(timeout or 30), 120))
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    kwargs: dict = {
+        "cwd": str(ROOT_DIR),
+        "shell": True,
+        "env": env,
+        "capture_output": True,
+        "timeout": timeout,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, **kwargs)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        stdout_str = _decode_cmd_bytes(proc.stdout)
+        stderr_str = _decode_cmd_bytes(proc.stderr)
+        parts = []
+        if stdout_str and stdout_str.strip():
+            parts.append(stdout_str.rstrip())
+        if stderr_str and stderr_str.strip():
+            if parts:
+                parts.append("--- stderr ---")
+            parts.append(stderr_str.rstrip())
+        merged = "\n".join(parts) if parts else "(no output)"
+        trimmed, truncated = _trim_output(merged)
+        return {
+            "ok": proc.returncode == 0,
+            "command": cmd,
+            "returncode": proc.returncode,
+            "duration_ms": duration_ms,
+            "output": trimmed,
+            "truncated": truncated,
+            "timed_out": False,
+        }
+    except subprocess.TimeoutExpired as e:
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        out_str = _decode_cmd_bytes(e.stdout)
+        err_str = _decode_cmd_bytes(e.stderr)
+        merged = "\n".join(p for p in [out_str.rstrip(), err_str.rstrip()] if p) or "(no output before timeout)"
+        trimmed, truncated = _trim_output(merged)
+        return {
+            "ok": False,
+            "command": cmd,
+            "returncode": -1,
+            "duration_ms": duration_ms,
+            "output": f"[Terminated after {timeout}s timeout]\n{trimmed}",
+            "truncated": truncated,
+            "timed_out": True,
+        }
+
+
+def read_log_tail(rel_path: str, lines: int = 100) -> dict:
+    clean = rel_path.strip().lstrip("/\\").replace("\\", "/")
+    if not clean:
+        raise ValueError("Please specify a log file path, e.g. /log app.log")
+    target = safe_resolve(clean)
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError(f"Log file not found: {clean}")
+    limit = max(10, min(int(lines or 100), MAX_CMD_OUTPUT_LINES))
+    text = target.read_text(encoding="utf-8", errors="replace")
+    all_lines = text.splitlines()
+    tail_lines = all_lines[-limit:]
+    joined, truncated = _trim_output("\n".join(tail_lines))
+    return {
+        "ok": True,
+        "path": target.relative_to(ROOT_DIR).as_posix(),
+        "total_lines": len(all_lines),
+        "shown_lines": len(tail_lines),
+        "output": joined or "(empty file)",
+        "truncated": truncated or len(all_lines) > limit,
+    }
+
+
+DEV_LOG_MAX_LINES = 400
+_DEV_LOCK = threading.Lock()
+_DEV_STATE: dict = {
+    "proc": None,
+    "command": "",
+    "started_at": None,
+    "exit_code": None,
+    "logs": deque(maxlen=DEV_LOG_MAX_LINES),
+}
+
+
+def _kill_proc_tree(proc: subprocess.Popen):
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=8,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        pass
+
+
+def _dev_log_reader(proc: subprocess.Popen):
+    pipe = proc.stdout
+    if pipe is None:
+        return
+    try:
+        for raw_line in iter(pipe.readline, b""):
+            if not raw_line:
+                break
+            text = _decode_cmd_bytes(raw_line).rstrip("\r\n")
+            with _DEV_LOCK:
+                _DEV_STATE["logs"].append(text)
+    except Exception:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except Exception:
+            pass
+        rc = proc.poll()
+        with _DEV_LOCK:
+            if _DEV_STATE["proc"] is proc and rc is not None:
+                _DEV_STATE["exit_code"] = rc
+
+
+def get_dev_server_status() -> dict:
+    cfg = load_project_config()
+    with _DEV_LOCK:
+        proc = _DEV_STATE["proc"]
+        running = False
+        pid = None
+        exit_code = _DEV_STATE["exit_code"]
+        if proc is not None:
+            rc = proc.poll()
+            if rc is None:
+                running = True
+                pid = proc.pid
+                exit_code = None
+            else:
+                _DEV_STATE["exit_code"] = rc
+                exit_code = rc
+        log_lines = list(_DEV_STATE["logs"])
+        started_at = _DEV_STATE["started_at"]
+    return {
+        "running": running,
+        "pid": pid,
+        "exit_code": exit_code,
+        "started_at": started_at,
+        "command": str(cfg.get("dev_server_cmd", "")),
+        "url": str(cfg.get("dev_server_url", "")),
+        "auto_restart": bool(cfg.get("dev_server_auto_restart", False)),
+        "logs": "\n".join(log_lines),
+        "log_lines": len(log_lines),
+    }
+
+
+def save_dev_server_config(command: str, url: str, auto_restart: bool) -> dict:
+    save_project_config({
+        "dev_server_cmd": command.strip(),
+        "dev_server_url": url.strip(),
+        "dev_server_auto_restart": bool(auto_restart),
+    })
+    return get_dev_server_status()
+
+
+def stop_dev_server() -> dict:
+    with _DEV_LOCK:
+        proc = _DEV_STATE["proc"]
+        _DEV_STATE["proc"] = None
+    if proc is not None:
+        _kill_proc_tree(proc)
+        with _DEV_LOCK:
+            _DEV_STATE["exit_code"] = proc.poll()
+            _DEV_STATE["logs"].append(f"[Side Coder] Dev server stopped ({datetime.now().strftime('%H:%M:%S')})")
+    return get_dev_server_status()
+
+
+def start_dev_server(
+    command: str | None = None,
+    url: str | None = None,
+    auto_restart: bool | None = None,
+) -> dict:
+    cfg = load_project_config()
+    updates: dict = {}
+    if command is not None:
+        updates["dev_server_cmd"] = command.strip()
+    if url is not None:
+        updates["dev_server_url"] = url.strip()
+    if auto_restart is not None:
+        updates["dev_server_auto_restart"] = bool(auto_restart)
+    if updates:
+        cfg = save_project_config(updates)
+
+    cmd = str(cfg.get("dev_server_cmd", "")).strip()
+    if not cmd:
+        raise ValueError("Please set a dev server start command first.")
+    for pat in DANGEROUS_CMD_PATTERNS:
+        if re.search(pat, cmd, flags=re.IGNORECASE):
+            raise ValueError(f"Security block: dangerous command pattern rejected -> {cmd}")
+
+    stop_dev_server()
+
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    kwargs: dict = {
+        "cwd": str(ROOT_DIR),
+        "shell": True,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(cmd, **kwargs)
+    now_str = datetime.now().strftime("%H:%M:%S")
+    with _DEV_LOCK:
+        _DEV_STATE["proc"] = proc
+        _DEV_STATE["command"] = cmd
+        _DEV_STATE["started_at"] = now_str
+        _DEV_STATE["exit_code"] = None
+        _DEV_STATE["logs"].clear()
+        _DEV_STATE["logs"].append(f"[Side Coder] Started ({now_str}): {cmd}")
+
+    threading.Thread(target=_dev_log_reader, args=(proc,), daemon=True).start()
+    time.sleep(0.25)
+    return get_dev_server_status()
+
+
+def restart_dev_server(only_if_running: bool = False) -> dict:
+    status = get_dev_server_status()
+    if only_if_running and not status["running"]:
+        return {"restarted": False, **status}
+    new_status = start_dev_server()
+    return {"restarted": True, **new_status}
+
+
+def clear_dev_server_logs() -> dict:
+    with _DEV_LOCK:
+        _DEV_STATE["logs"].clear()
+    return get_dev_server_status()
+
+
+class CodeDeskHandler(BaseHTTPRequestHandler):
+    def _send_json(self, obj: dict, status: int = 200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_static(self, rel_name: str):
+        target = (STATIC_DIR / rel_name.lstrip("/")).resolve()
+        try:
+            target.relative_to(STATIC_DIR)
+        except ValueError:
+            self.send_error(403)
+            return
+        if not target.is_file():
+            self.send_error(404, f"Static file not found: {rel_name}")
+            return
+        data = target.read_bytes()
+        if rel_name.lstrip("/") == "index.html":
+            html = data.decode("utf-8", errors="replace")
+            token_script = f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};</script></head>"
+            if "</head>" in html:
+                html = html.replace("</head>", token_script, 1)
+            data = html.encode("utf-8")
+        ctype = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _verify_post_security(self, path: str) -> str | None:
+        origin = self.headers.get("Origin", "").strip()
+        if origin:
+            o = urlparse(origin)
+            if o.hostname not in ("127.0.0.1", "localhost"):
+                return "Cross-origin request rejected: Origin is not localhost."
+        token = self.headers.get("X-CodeDesk-Token", "").strip()
+        if path == "/api/shutdown" and not origin and not token:
+            return None
+        if token != SESSION_TOKEN:
+            return "Session token verification failed. Please refresh the page and retry."
+        return None
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+        return json.loads(raw)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            self._send_static("index.html")
+            return
+
+        if parsed.path.startswith("/static/"):
+            self._send_static(parsed.path[len("/static/"):])
+            return
+
+        if parsed.path == "/api/meta":
+            cfg = load_project_config()
+            dev_status = get_dev_server_status()
+            self._send_json({
+                "project": PROJECT_NAME,
+                "root": str(ROOT_DIR),
+                "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
+                "auto_test_cmd": str(cfg.get("auto_test_cmd", "")),
+                "dev_server_cmd": dev_status["command"],
+                "dev_server_url": dev_status["url"],
+                "dev_server_auto_restart": dev_status["auto_restart"],
+                "dev_server_running": dev_status["running"],
+            })
+            return
+
+        if parsed.path == "/api/files":
+            files, dirs = list_project_entries()
+            self._send_json({"files": files, "dirs": dirs})
+            return
+        if parsed.path == "/api/trash":
+            self._send_json({"items": list_trash_items()})
+            return
+
+        if parsed.path == "/api/dev/status":
+            self._send_json(get_dev_server_status())
+            return
+        if parsed.path == "/api/projects":
+            registry = load_registry()
+            items = []
+            for name, info in sorted(registry.items()):
+                root_str = str(info.get("root", ""))
+                port = info.get("port", "")
+                is_cur = False
+                if root_str:
+                    try:
+                        is_cur = Path(root_str).resolve() == ROOT_DIR
+                    except Exception:
+                        is_cur = False
+                items.append({
+                    "name": name,
+                    "root": root_str,
+                    "port": port,
+                    "url": f"http://127.0.0.1:{port}" if port else "",
+                    "is_current": is_cur,
+                })
+            self._send_json({"projects": items})
+            return
+        if parsed.path == "/api/git/status":
+            try:
+                self._send_json(get_git_status())
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
+
+        if parsed.path == "/api/file":
+            qs = parse_qs(parsed.query)
+            rel = qs.get("path", [""])[0]
+            try:
+                target = safe_resolve(rel)
+                content = read_text_file(rel)
+                self._send_json({"path": rel, "content": content, "base_hash": calc_file_hash(target)})
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
+
+        self.send_error(404)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        sec_err = self._verify_post_security(parsed.path)
+        if sec_err:
+            self._send_json({"error": sec_err}, status=403)
+            return
+        try:
+            payload = self._read_json()
+            if parsed.path == "/api/preview":
+                res = preview_operations(payload.get("raw_text", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/apply":
+                res = backup_and_write(payload.get("changes", []))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/undo":
+                res = undo_last_change(force=bool(payload.get("force", False)))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/create":
+                res = create_project_entry(payload.get("type", ""), payload.get("path", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/rename":
+                res = rename_project_entry(payload.get("old_path", ""), payload.get("new_path", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/delete":
+                res = delete_project_entry(payload.get("path", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/trash/restore":
+                res = restore_trash_item(payload.get("id", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/trash/empty":
+                res = empty_trash(payload.get("id"))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/git/commit":
+                res = git_commit_and_push(
+                    payload.get("message", ""),
+                    bool(payload.get("push", False)),
+                    payload.get("files"),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/git/remote":
+                res = git_set_remote(
+                    payload.get("url", ""),
+                    payload.get("name", "origin"),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/auto-test":
+                enabled = bool(payload.get("enabled", False))
+                cmd = str(payload.get("command", "")).strip()
+                if enabled and not cmd:
+                    raise ValueError("Please set a test command before enabling auto-test.")
+                cfg = save_project_config({
+                    "auto_test_enabled": enabled,
+                    "auto_test_cmd": cmd,
+                })
+                self._send_json({
+                    "ok": True,
+                    "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
+                    "auto_test_cmd": str(cfg.get("auto_test_cmd", "")),
+                })
+                return
+            if parsed.path == "/api/run":
+                res = run_project_command(
+                    payload.get("command", ""),
+                    int(payload.get("timeout", 30) or 30),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/log":
+                res = read_log_tail(
+                    payload.get("path", ""),
+                    int(payload.get("lines", 100) or 100),
+                )
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/dev/config":
+                res = save_dev_server_config(
+                    str(payload.get("command", "")),
+                    str(payload.get("url", "")),
+                    bool(payload.get("auto_restart", False)),
+                )
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/dev/start":
+                res = start_dev_server(
+                    payload.get("command") if "command" in payload else None,
+                    payload.get("url") if "url" in payload else None,
+                    payload.get("auto_restart") if "auto_restart" in payload else None,
+                )
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/dev/stop":
+                self._send_json(stop_dev_server())
+                return
+
+            if parsed.path == "/api/dev/restart":
+                res = restart_dev_server(only_if_running=bool(payload.get("only_if_running", False)))
+                self._send_json(res)
+                return
+
+            if parsed.path == "/api/dev/logs/clear":
+                self._send_json(clear_dev_server_logs())
+                return
+            if parsed.path == "/api/projects/remove":
+                name = str(payload.get("name", "")).strip()
+                if not name:
+                    raise ValueError("Please specify the project name to remove.")
+                registry = load_registry()
+                if name not in registry:
+                    raise ValueError(f"Project '{name}' not found in registry.")
+                registry.pop(name, None)
+                save_registry(registry)
+                self._send_json({"ok": True, "removed": name})
+                return
+            if parsed.path == "/api/shutdown":
+                self._send_json({"ok": True, "message": "Side Coder is stopping..."})
+                def _graceful_stop():
+                    stop_dev_server()
+                    self.server.shutdown()
+                threading.Thread(target=_graceful_stop, daemon=True).start()
+                return
+            self.send_error(404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, status=400)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def is_hub_running(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with urlopen(f"http://{host}:{port}/api/hub/meta", timeout=0.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data.get("mode") == "hub"
+    except Exception:
+        return False
+
+
+def launch_hub_in_background(port: int, host: str = "127.0.0.1") -> bool:
+    py_exe = Path(sys.executable)
+    if os.name == "nt":
+        pyw = py_exe.with_name("pythonw.exe")
+        if pyw.exists():
+            py_exe = pyw
+    cmd = [
+        str(py_exe),
+        str(Path(__file__).resolve()),
+        "--hub",
+        "--port", str(port),
+        "--no-open",
+    ]
+    kwargs: dict = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            subprocess.DETACHED_PROCESS
+            | subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+        )
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)
+    for _ in range(30):
+        if is_hub_running(port, host):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def _probe_project_entry(name: str, info: dict) -> dict:
+    root_str = str(info.get("root", "")).strip()
+    port = int(info.get("port", 0) or 0)
+    root_path = Path(root_str).resolve() if root_str else None
+    exists = bool(root_path and root_path.is_dir())
+    running = False
+    dev_running = False
+    dev_url = ""
+    if port and exists and root_path is not None:
+        try:
+            with urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=0.35) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if Path(data.get("root", "")).resolve() == root_path:
+                    running = True
+                    dev_running = bool(data.get("dev_server_running", False))
+                    dev_url = str(data.get("dev_server_url", "") or "")
+        except Exception:
+            running = False
+    return {
+        "name": name,
+        "root": root_str,
+        "port": port,
+        "url": f"http://127.0.0.1:{port}" if port else "",
+        "exists": exists,
+        "running": running,
+        "dev_running": dev_running,
+        "dev_url": dev_url,
+    }
+
+
+def list_hub_projects() -> list[dict]:
+    registry = load_registry()
+    if not registry:
+        return []
+    entries = sorted(registry.items())
+    with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
+        results = list(pool.map(lambda kv: _probe_project_entry(kv[0], kv[1]), entries))
+    results.sort(key=lambda x: (not x["running"], x["name"].lower()))
+    return results
+
+
+def _excluded_ports_for(registry: dict, alias: str, root_dir: Path) -> set[int]:
+    excluded: set[int] = set()
+    for k, v in registry.items():
+        if not v.get("port"):
+            continue
+        if alias and k == alias:
+            continue
+        reg_root = v.get("root", "")
+        if reg_root:
+            try:
+                if Path(reg_root).resolve() == root_dir:
+                    continue
+            except Exception:
+                pass
+        excluded.add(int(v["port"]))
+    return excluded
+
+
+def hub_add_project(name: str, root: str, create: bool = False, start: bool = False) -> dict:
+    alias = str(name or "").strip()
+    root_raw = str(root or "").strip()
+    if not alias:
+        raise ValueError("Project name is required.")
+    if not root_raw:
+        raise ValueError("Project folder path is required.")
+    root_dir = Path(root_raw).expanduser().resolve()
+    if root_dir.exists() and not root_dir.is_dir():
+        raise ValueError(f"Path exists and is not a directory: {root_dir}")
+    if not root_dir.exists():
+        if create:
+            root_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            raise ValueError(f"Directory does not exist: {root_dir}")
+
+    registry = load_registry()
+    reg_entry = registry.get(alias, {})
+    preferred_port = int(reg_entry.get("port", 0) or 0)
+    excluded = _excluded_ports_for(registry, alias, root_dir)
+    port, already_running = resolve_project_port(
+        root_dir,
+        requested_port=0,
+        preferred_port=preferred_port,
+        excluded_ports=excluded,
+    )
+    registry[alias] = {"root": str(root_dir), "port": port}
+    save_registry(registry)
+
+    started = already_running
+    if start and not already_running:
+        started = launch_in_background(root_dir, port, alias)
+        if not started:
+            raise RuntimeError(f"Registered '{alias}', but background startup timed out.")
+    return {
+        "ok": True,
+        "name": alias,
+        "root": str(root_dir),
+        "port": port,
+        "url": f"http://127.0.0.1:{port}",
+        "running": started,
+    }
+
+
+def hub_start_project(name: str) -> dict:
+    alias = str(name or "").strip()
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    info = registry[alias]
+    root_str = str(info.get("root", "")).strip()
+    root_dir = Path(root_str).resolve()
+    if not root_dir.is_dir():
+        raise ValueError(f"Project directory does not exist: {root_dir}")
+    preferred_port = int(info.get("port", 0) or 0)
+    excluded = _excluded_ports_for(registry, alias, root_dir)
+    port, already_running = resolve_project_port(
+        root_dir,
+        requested_port=0,
+        preferred_port=preferred_port,
+        excluded_ports=excluded,
+    )
+    if port != preferred_port:
+        registry[alias] = {"root": str(root_dir), "port": port}
+        save_registry(registry)
+    if not already_running:
+        ok = launch_in_background(root_dir, port, alias)
+        if not ok:
+            raise RuntimeError(f"Failed to start '{alias}' in background (timeout).")
+    return {
+        "ok": True,
+        "name": alias,
+        "port": port,
+        "url": f"http://127.0.0.1:{port}",
+        "already_running": already_running,
+    }
+
+
+def hub_stop_project(name: str) -> dict:
+    alias = str(name or "").strip()
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    info = registry[alias]
+    port = int(info.get("port", 0) or 0)
+    root_str = str(info.get("root", "")).strip()
+    root_dir = Path(root_str).resolve() if root_str else None
+    stopped = bool(port and stop_running_project(port, root_dir if (root_dir and root_dir.is_dir()) else None))
+    return {"ok": True, "name": alias, "stopped": stopped}
+
+
+def hub_stop_all_projects() -> dict:
+    projects = list_hub_projects()
+    stopped = []
+    for p in projects:
+        if p["running"] and p["port"]:
+            root_dir = Path(p["root"]).resolve() if p["exists"] else None
+            if stop_running_project(p["port"], root_dir):
+                stopped.append(p["name"])
+    return {"ok": True, "stopped": stopped}
+
+
+class HubHandler(BaseHTTPRequestHandler):
+    def _send_json(self, obj: dict, status: int = 200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_static(self, rel_name: str):
+        target = (STATIC_DIR / rel_name.lstrip("/")).resolve()
+        try:
+            target.relative_to(STATIC_DIR)
+        except ValueError:
+            self.send_error(403)
+            return
+        if not target.is_file():
+            self.send_error(404, f"Static file not found: {rel_name}")
+            return
+        data = target.read_bytes()
+        if rel_name.lstrip("/") == "hub.html":
+            html = data.decode("utf-8", errors="replace")
+            token_script = f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};</script></head>"
+            if "</head>" in html:
+                html = html.replace("</head>", token_script, 1)
+            data = html.encode("utf-8")
+        ctype = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _verify_post_security(self, path: str) -> str | None:
+        origin = self.headers.get("Origin", "").strip()
+        if origin:
+            o = urlparse(origin)
+            if o.hostname not in ("127.0.0.1", "localhost"):
+                return "Cross-origin request rejected: Origin is not localhost."
+        token = self.headers.get("X-CodeDesk-Token", "").strip()
+        if path == "/api/shutdown" and not origin and not token:
+            return None
+        if token != SESSION_TOKEN:
+            return "Session token verification failed. Please refresh the page and retry."
+        return None
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+        return json.loads(raw)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            self._send_static("hub.html")
+            return
+        if parsed.path.startswith("/static/"):
+            self._send_static(parsed.path[len("/static/"):])
+            return
+        if parsed.path == "/api/hub/meta":
+            self._send_json({
+                "mode": "hub",
+                "port": self.server.server_port,
+                "registry_path": str(REGISTRY_PATH),
+            })
+            return
+        if parsed.path == "/api/hub/projects":
+            self._send_json({"projects": list_hub_projects()})
+            return
+        self.send_error(404)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        sec_err = self._verify_post_security(parsed.path)
+        if sec_err:
+            self._send_json({"error": sec_err}, status=403)
+            return
+        try:
+            payload = self._read_json()
+            if parsed.path == "/api/hub/projects/add":
+                res = hub_add_project(
+                    payload.get("name", ""),
+                    payload.get("root", ""),
+                    create=bool(payload.get("create", False)),
+                    start=bool(payload.get("start", False)),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/start":
+                res = hub_start_project(payload.get("name", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/stop":
+                res = hub_stop_project(payload.get("name", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/stop-all":
+                res = hub_stop_all_projects()
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/remove":
+                name = str(payload.get("name", "")).strip()
+                if not name:
+                    raise ValueError("Please specify the project name to remove.")
+                registry = load_registry()
+                if name not in registry:
+                    raise ValueError(f"Project '{name}' not found in registry.")
+                if payload.get("stop_if_running", True):
+                    try:
+                        hub_stop_project(name)
+                    except Exception:
+                        pass
+                registry.pop(name, None)
+                save_registry(registry)
+                self._send_json({"ok": True, "removed": name})
+                return
+            if parsed.path == "/api/shutdown":
+                self._send_json({"ok": True, "message": "Side Coder Hub is stopping..."})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            self.send_error(404)
+        except Exception as e:
+            self._send_json({"error": str(e)}, status=400)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def main():
+    global ROOT_DIR, PROJECT_NAME
+    parser = argparse.ArgumentParser(description="Side Coder - Local Code Workbench")
+    parser.add_argument("--hub", action="store_true", help="Start the Side Coder Hub launcher dashboard (default port 49999)")
+    parser.add_argument("--root", default=None, help="Target project root directory")
+    parser.add_argument("--name", default="", help="Project alias (remembers path & fixed port for future --name launches)")
+    parser.add_argument("--port", type=int, default=0, help="Listen port (default 0: auto-pick free port from 50000)")
+    parser.add_argument("--project", default="", help="Custom display project name (defaults to alias or folder name)")
+    parser.add_argument("-c", "--create", action="store_true", help="Auto-create --root directory if it does not exist")
+    parser.add_argument("--bg", action="store_true", help="Run silently in background without a terminal window")
+    parser.add_argument("--stop", action="store_true", help="Stop the running server for this project")
+    parser.add_argument("--list", action="store_true", help="List all registered project aliases")
+    parser.add_argument("--no-open", action="store_true", help="Do not auto-open browser on startup")
+    args = parser.parse_args()
+
+    if args.list:
+        print_registry()
+        return
+
+    if args.hub:
+        hub_port = args.port or HUB_DEFAULT_PORT
+        hub_url = f"http://127.0.0.1:{hub_port}"
+        if args.stop:
+            if is_hub_running(hub_port) and stop_running_project(hub_port, None):
+                print(f"[Side Coder Hub] Stopped (port {hub_port}).")
+            else:
+                print(f"[Side Coder Hub] Not running on port {hub_port}.")
+            return
+        if not STATIC_DIR.is_dir():
+            raise SystemExit(f"Error: static frontend directory not found -> {STATIC_DIR}")
+        if is_hub_running(hub_port):
+            print(f"[Side Coder Hub] Already running: {hub_url}")
+            if not args.no_open:
+                webbrowser.open(hub_url)
+            return
+        if args.bg:
+            if launch_hub_in_background(hub_port):
+                print(f"[Side Coder Hub] Started in background: {hub_url}")
+                if not args.no_open:
+                    webbrowser.open(hub_url)
+                return
+            raise SystemExit("Error: Hub background startup timed out. Run without --bg to inspect errors.")
+        server = ThreadingHTTPServer(("127.0.0.1", hub_port), HubHandler)
+        print(f"[Side Coder Hub] URL:      {hub_url}")
+        print(f"[Side Coder Hub] Registry: {REGISTRY_PATH}")
+        print("Press Ctrl+C to stop.")
+        if not args.no_open:
+            webbrowser.open(hub_url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nSide Coder Hub stopped.")
+        return
+
+    registry = load_registry()
+    alias = args.name.strip()
+    reg_entry = registry.get(alias, {}) if alias else {}
+
+    if args.root is not None:
+        ROOT_DIR = Path(args.root).resolve()
+    elif alias:
+        saved_root = reg_entry.get("root", "")
+        if not saved_root:
+            raise SystemExit(f"Error: project alias '{alias}' is not registered. Pass --root on first run.")
+        ROOT_DIR = Path(saved_root).resolve()
+    else:
+        ROOT_DIR = Path.cwd().resolve()
+
+    if ROOT_DIR.exists() and not ROOT_DIR.is_dir():
+        raise SystemExit(f"Error: path exists and is not a directory -> {ROOT_DIR}")
+    if args.stop:
+        target_port = args.port or int(reg_entry.get("port", 0) or 0)
+        if not target_port:
+            cfg_path = ROOT_DIR / CONFIG_FILENAME
+            if cfg_path.exists():
+                try:
+                    target_port = int(json.loads(cfg_path.read_text(encoding="utf-8")).get("port", 0))
+                except Exception:
+                    target_port = 0
+        if not target_port:
+            raise SystemExit(f"No saved port found for project '{alias or ROOT_DIR.name}'; cannot stop.")
+        if stop_running_project(target_port, ROOT_DIR if ROOT_DIR.is_dir() else None):
+            print(f"[Side Coder] Stopped project '{alias or ROOT_DIR.name}' (port {target_port}).")
+        else:
+            print(f"[Side Coder] Project '{alias or ROOT_DIR.name}' (port {target_port}) is not running.")
+        return
+
+    if not ROOT_DIR.exists():
+        if args.create:
+            try:
+                ROOT_DIR.mkdir(parents=True, exist_ok=True)
+                print(f"[Side Coder] Created project directory: {ROOT_DIR}")
+            except OSError as e:
+                raise SystemExit(f"Error: failed to create directory -> {ROOT_DIR} ({e})")
+        else:
+            raise SystemExit(f"Error: directory does not exist -> {ROOT_DIR}\nPass -c or --create to create it automatically.")
+    if not STATIC_DIR.is_dir():
+        raise SystemExit(f"Error: static frontend directory not found -> {STATIC_DIR}")
+
+    PROJECT_NAME = args.project.strip() or alias or ROOT_DIR.name
+    preferred_port = int(reg_entry.get("port", 0) or 0)
+    excluded_ports = {
+        int(v["port"])
+        for k, v in registry.items()
+        if k != alias and v.get("port")
+    }
+
+    excluded_ports = set()
+    for k, v in registry.items():
+        if not v.get("port"):
+            continue
+        if alias and k == alias:
+            continue
+        reg_root = v.get("root", "")
+        if reg_root:
+            try:
+                if Path(reg_root).resolve() == ROOT_DIR:
+                    continue
+            except Exception:
+                pass
+        excluded_ports.add(int(v["port"]))
+
+    port, already_running = resolve_project_port(
+        ROOT_DIR,
+        requested_port=args.port,
+        preferred_port=preferred_port,
+        excluded_ports=excluded_ports,
+    )
+
+    if alias:
+        registry[alias] = {"root": str(ROOT_DIR), "port": port}
+        save_registry(registry)
+
+    url = f"http://127.0.0.1:{port}"
+    if already_running:
+        print(f"[Side Coder] Project '{PROJECT_NAME}' is already running: {url}")
+        if not args.no_open:
+            webbrowser.open(url)
+        return
+
+    if args.bg:
+        if launch_in_background(ROOT_DIR, port, PROJECT_NAME):
+            print(f"[Side Coder] Started '{PROJECT_NAME}' in background: {url}")
+            print(f"[Side Coder] Click 'Stop Server' in the UI or run with --stop to exit.")
+            if not args.no_open:
+                webbrowser.open(url)
+            return
+        raise SystemExit("Error: background startup timed out. Run without --bg to inspect errors.")
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), CodeDeskHandler)
+
+    print(f"[Side Coder] Project: {PROJECT_NAME}")
+    print(f"[Side Coder] Root:    {ROOT_DIR}")
+    print(f"[Side Coder] Static:  {STATIC_DIR}")
+    print(f"[Side Coder] URL:     {url}")
+    print("Press Ctrl+C to stop.")
+
+    if not args.no_open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nSide Coder stopped.")
+    finally:
+        stop_dev_server()
+
+
+if __name__ == "__main__":
+    main()

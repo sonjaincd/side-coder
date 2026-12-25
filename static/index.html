@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Code Desk</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<header>
+  <div class="title-wrap">
+    <span class="badge" id="proj-name">Code Desk</span>
+    <span class="muted" id="proj-root"></span>
+    <span class="stat-pill" id="sel-stats" data-i18n="statsEmpty">已选 0 个文件 · 0 字符</span>
+  </div>
+  <div class="toolbar">
+    <button class="tool-btn secondary" onclick="refreshFiles()" data-i18n-title="tipRefresh" title="刷新目录">🔄</button>
+    <button class="tool-btn secondary" onclick="clearSelection()" data-i18n-title="tipClearSel" title="清空已选文件">🧹</button>
+    <button class="tool-btn secondary" onclick="undoLastChange()" data-i18n-title="tipUndo" title="撤销上次修改">↩️</button>
+    <button class="tool-btn secondary" id="msg-btn" onclick="openMsgModal()" data-i18n-title="tipMsg" title="查看历史通知消息">🔔</button>
+    <span class="toolbar-sep"></span>
+    <button class="tool-btn" onclick="previewFromClipboard()" data-i18n-title="tipClipDiff" title="从剪贴板预览 Diff（也可在空白处直接按 Ctrl+V）">📋</button>
+    <button class="tool-btn secondary" onclick="openPasteModal()" data-i18n-title="tipPaste" title="手动粘贴补丁">📝</button>
+    <button class="tool-btn secondary" id="dev-btn" onclick="openDevModal()" data-i18n-title="tipDevServer" title="常驻服务 (Dev Server)">🌐</button>
+    <button class="tool-btn secondary" onclick="openGitModal()" data-i18n-title="tipGit" title="Git 提交与推送">🚀</button>
+    <button class="tool-btn secondary" onclick="openCmdPalette('/')" data-i18n-title="tipCmd" title="命令面板（快捷键 Ctrl+/ 或 Ctrl+K）" style="font-family:monospace; font-size:13px; font-weight:700;">&gt;_</button>
+    <span class="toolbar-sep"></span>
+    <button class="tool-btn danger" onclick="stopServer()" data-i18n-title="tipStop" title="停止当前项目的后台服务">⏻</button>
+  </div>
+</header>
+
+<div class="main">
+  <aside>
+    <div class="aside-bar">
+      <input id="filter-input" data-i18n-placeholder="filterPlaceholder" placeholder="筛选文件路径..." oninput="renderFileList()" />
+      <button class="icon-btn" data-i18n-title="tipNewFileRoot" title="在根目录新建空白文件" onclick="createEntry('file')">+📄</button>
+      <button class="icon-btn" data-i18n-title="tipNewDirRoot" title="在根目录新建文件夹" onclick="createEntry('dir')">+📁</button>
+      <button class="icon-btn" id="aside-tree-btn" data-i18n-title="tipTreeToggle" title="切换纯文本完整目录树（AI 可读）" onclick="toggleProjectTree()" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5v11"/><path d="M3.5 4.5h9"/><path d="M3.5 8.5h6.5"/><path d="M3.5 12.5h9"/></svg></button>
+    </div>
+    <div id="file-list"></div>
+    <div id="aside-tree-wrap" class="aside-tree-wrap" style="display:none;">
+      <div class="aside-tree-bar">
+        <span class="muted" id="tree-stats"></span>
+        <button class="icon-btn" data-i18n="btnCopy" onclick="copyProjectTree()">复制</button>
+      </div>
+      <pre id="project-tree-body" class="aside-tree-body"></pre>
+    </div>
+  </aside>
+  <main>
+    <div class="proto-card">
+      <div class="proto-head">
+        <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span data-i18n="protoSub">（右侧 Gemini 侧栏可直接读取，新会话可一键复制）</span></span>
+        <div style="display:flex; gap:6px;">
+          <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="protoCopy" onclick="copyProtocol()">复制协议</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px;" id="proto-toggle-btn" onclick="toggleProtocol()">收起</button>
+        </div>
+      </div>
+      <pre class="proto-body" id="proto-body"></pre>
+    </div>
+    <div id="run-card" class="run-card" style="display:none;">
+      <div class="run-head">
+        <div class="run-title-wrap">
+          <span id="run-badge" class="run-badge">RUN</span>
+          <span id="run-title" class="run-title"></span>
+          <span id="run-meta" class="muted"></span>
+        </div>
+        <div style="display:flex; gap:6px; flex-shrink:0;">
+          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-copy-ai-btn" data-i18n="runCopyAiBtn" onclick="copyAiFeedback()">📋 复制给 AI</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-undo-btn" data-i18n="runUndoBtn" onclick="undoLastChange()">↩️ 撤销上次补丁</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px;" id="run-rerun-btn" data-i18n="btnRerun" onclick="rerunLastAction()">重跑</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="btnCopy" onclick="copyRunOutput()">复制</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px;" onclick="closeRunCard()">×</button>
+        </div>
+      </div>
+      <pre id="run-body" class="run-body"></pre>
+    </div>
+    <div id="code-view">
+      <p class="muted" data-i18n="emptyCodeHint">在左侧勾选 1 个或多个文件，这里会拼接展示完整代码，右侧 Gemini 侧栏即可直接读取。</p>
+    </div>
+  </main>
+</div>
+
+<!-- 手动粘贴补丁弹窗 -->
+<div class="modal-mask" id="paste-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span data-i18n="pasteTitle">手动粘贴代码补丁</span>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('paste-modal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <textarea id="paste-text" class="patch-input" data-i18n-placeholder="pastePlaceholder" placeholder="在此粘贴 FILE: / MODE: / <<<< SEARCH ... >>>> REPLACE 内容..."></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="secondary" data-i18n="btnCancel" onclick="closeModal('paste-modal')">取消</button>
+      <button data-i18n="pasteSubmit" onclick="submitPaste()">解析并预览 Diff</button>
+    </div>
+  </div>
+</div>
+
+<!-- Diff 预览与落盘弹窗 -->
+<div class="modal-mask" id="diff-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span data-i18n="diffTitle">修改预览（确认后才会写入硬盘）</span>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('diff-modal')">关闭</button>
+    </div>
+    <div class="modal-body" id="diff-body"></div>
+    <div class="modal-foot" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
+          <input type="checkbox" id="diff-auto-test-cb" onchange="onDiffAutoTestToggle(this.checked)" />
+          <span data-i18n="diffRunTest">应用后运行测试</span>
+        </label>
+        <span class="muted" id="diff-auto-test-cmd" style="font-size:12px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+        <button class="secondary" style="padding:2px 6px; font-size:12px;" data-i18n-title="tipEditTestCmd" title="修改测试命令" onclick="configureAutoTest(true)">⚙️</button>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="secondary" data-i18n="btnCancel" onclick="closeModal('diff-modal')">取消</button>
+        <button id="apply-btn" data-i18n="diffApply" onclick="applyChanges()">确认应用并写入硬盘</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 历史消息弹窗 -->
+<div class="modal-mask" id="msg-modal">
+  <div class="modal" style="max-width:640px;">
+    <div class="modal-head">
+      <span data-i18n="msgTitle">消息记录</span>
+      <div style="display:flex; gap:8px;">
+        <button class="secondary" data-i18n="msgClear" onclick="clearMessages()">清空记录</button>
+        <button class="secondary" data-i18n="btnClose" onclick="closeModal('msg-modal')">关闭</button>
+      </div>
+    </div>
+    <div class="modal-body" id="msg-list"></div>
+  </div>
+</div>
+
+<!-- Git 提交与推送弹窗 -->
+<div class="modal-mask" id="git-modal">
+  <div class="modal" style="max-width:620px;">
+    <div class="modal-head">
+      <span data-i18n="gitTitle">🚀 Git 提交与推送</span>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('git-modal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div id="git-meta" class="git-meta" data-i18n="gitLoading">正在读取 Git 状态...</div>
+      <div id="git-status-box" class="git-status-box"></div>
+      <input type="text" id="git-msg-input" class="git-input" data-i18n-placeholder="gitPlaceholder" placeholder="输入提交说明（Commit Message），例如：feat: 优化工具栏样式" />
+    </div>
+    <div class="modal-foot">
+      <button class="secondary" data-i18n="btnCancel" onclick="closeModal('git-modal')">取消</button>
+      <button class="secondary" id="git-commit-btn" data-i18n="gitCommitOnly" onclick="submitGitAction(false)">仅提交</button>
+      <button id="git-push-btn" data-i18n="gitCommitPush" onclick="submitGitAction(true)">提交并推送</button>
+    </div>
+  </div>
+</div>
+
+<!-- 常驻服务管理弹窗 -->
+<div class="modal-mask" id="dev-modal" onclick="if (event.target === this) closeModal('dev-modal')">
+  <div class="modal" style="max-width:740px;">
+    <div class="modal-head">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span data-i18n="devTitle">🌐 常驻服务 (Dev Server)</span>
+        <span id="dev-status-badge" class="dev-badge stopped">STOPPED</span>
+      </div>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('dev-modal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="dev-form-row">
+        <label data-i18n="devCmdLabel">启动命令</label>
+        <input type="text" id="dev-cmd-input" class="git-input" data-i18n-placeholder="devCmdPlaceholder" placeholder="例如：python -m bookocr.web 或 npm run dev" />
+      </div>
+      <div class="dev-form-row">
+        <label data-i18n="devUrlLabel">访问地址</label>
+        <input type="text" id="dev-url-input" class="git-input" data-i18n-placeholder="devUrlPlaceholder" placeholder="例如：http://127.0.0.1:8000" />
+      </div>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:10px 0 12px;">
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
+          <input type="checkbox" id="dev-auto-restart-cb" onchange="saveDevConfig(true)" />
+          <span data-i18n="devAutoRestart">应用补丁 / 保存代码后自动重启（仅在运行中触发）</span>
+        </label>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="dev-start-btn" data-i18n="devBtnStart" onclick="startDevServerAction()">▶ 启动</button>
+          <button class="secondary" id="dev-restart-btn" data-i18n="devBtnRestart" onclick="restartDevServerAction()">🔄 重启</button>
+          <button class="danger" id="dev-stop-btn" data-i18n="devBtnStop" onclick="stopDevServerAction()">⏹ 停止</button>
+          <button class="secondary" id="dev-open-btn" data-i18n="devBtnOpen" onclick="openDevUrl()">↗ 新标签页打开</button>
+        </div>
+      </div>
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+        <span class="muted" id="dev-log-meta" data-i18n="devLogLabel">实时日志</span>
+        <div style="display:flex; gap:6px;">
+          <button class="secondary" style="padding:2px 8px; font-size:12px;" data-i18n="runCopyAiBtn" onclick="copyDevLogsForAi()">📋 复制给 AI</button>
+          <button class="secondary" style="padding:2px 8px; font-size:12px;" data-i18n="devBtnClearLogs" onclick="clearDevLogs()">清空日志</button>
+        </div>
+      </div>
+      <pre id="dev-log-box" class="dev-log-box"></pre>
+    </div>
+    <div class="modal-foot">
+      <button class="secondary" data-i18n="devBtnSaveCfg" onclick="saveDevConfig(false)">保存配置</button>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('dev-modal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 浮动命令面板 -->
+<div class="modal-mask cmd-mask" id="cmd-modal" onclick="if (event.target === this) closeModal('cmd-modal')">
+  <div class="cmd-palette">
+    <div class="cmd-input-wrap">
+      <span class="cmd-prompt">&gt;_</span>
+      <input type="text" id="cmd-input" class="cmd-input" data-i18n-placeholder="cmdPlaceholder" placeholder="输入命令，如 /list、/help、/select static/（Enter 执行，Esc 关闭）" autocomplete="off" />
+    </div>
+    <div id="cmd-output" class="cmd-output"></div>
+  </div>
+</div>
+
+<!-- 全局加载遮罩 -->
+<div class="loading-mask" id="loading-mask">
+  <div class="loading-box">
+    <div class="loading-spinner"></div>
+    <span id="loading-text">正在处理...</span>
+  </div>
+</div>
+
+<!-- 左下角 Toast 容器 -->
+<div id="toast-container"></div>
+
+<script src="/static/i18n.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
