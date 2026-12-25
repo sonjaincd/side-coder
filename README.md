@@ -8,7 +8,7 @@ A zero-dependency local code workbench built specifically for **browser sidebar 
 
 ## Demo
 
-https://github.com/user-attachments/assets/08b9b322-bcd6-412f-b029-421ef0185007
+https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 
 ## Why Side Coder?
 
@@ -98,7 +98,7 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 
 ### 演示视频
 
-https://github.com/user-attachments/assets/08b9b322-bcd6-412f-b029-421ef0185007
+https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 
 ### 为什么做这个工具？
 
