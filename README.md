@@ -4,6 +4,8 @@ English | [中文说明](#中文说明)
 
 A zero-dependency local code workbench built specifically for **browser sidebar AI assistants**—including **Chrome (Gemini Side Panel)** and **Microsoft Edge (Copilot Sidebar)**. **Use your existing web AI chat quota directly—no API key required.**
 
+> *Let Google and Microsoft make sidebar AI smarter—Side Coder gives them an ever-better local workspace to work in.*
+
 > **Note on AI capability**: Side Coder provides full-DOM context visibility and the local patch/test/dev-server execution loop. Actual code comprehension and editing quality is determined by the sidebar AI model you use.
 
 ## Demo
@@ -93,6 +95,8 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 ## 中文说明
 
 专为**浏览器侧栏 AI** 打造的零依赖本地代码工作台，已实测适配 **Chrome（Gemini 侧栏）** 与 **Microsoft Edge（Copilot 侧栏）**。**直接使用网页端 AI 聊天额度，无需 API Key。**
+
+> *让 Google 和 Microsoft 负责把侧栏 AI 变得更聪明，Side Coder 负责给越来越聪明的它们，提供一个越来越顺手的工作环境。*
 
 > **关于 AI 能力说明**：Side Coder 负责提供完整 DOM 上下文与本地补丁/测试/服务执行闭环；实际的代码理解与修改能力由你所使用的侧栏 AI 模型本身决定。
 
