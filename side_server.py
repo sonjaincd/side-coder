@@ -52,7 +52,15 @@ DANGEROUS_CMD_PATTERNS = [
     r"(?:^|[;&|]\s*)dd\s+if=",
     r":\(\)\s*\{\s*:\|:\s*&\s*\}\s*;",
 ]
-REGISTRY_PATH: Path = Path(__file__).resolve().parent / "projects.json"
+APP_DIR: Path = Path(__file__).resolve().parent
+REGISTRY_PATH: Path = APP_DIR / "projects.json"
+DEFAULT_REGISTRY: dict = {
+    "neon-snake": {
+        "root": "examples/neon-snake",
+        "port": 0,
+        "description": "Built-in demo: Neon Snake (examples/neon-snake)",
+    }
+}
 HUB_DEFAULT_PORT = 49999
 PORT_RANGE_START = 50000
 PORT_RANGE_END = 65000
@@ -71,9 +79,19 @@ PROJECT_NAME: str = ROOT_DIR.name
 SESSION_TOKEN: str = secrets.token_urlsafe(24)
 
 
+def resolve_registry_root(root_str: str) -> Path | None:
+    raw = str(root_str or "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        p = APP_DIR / p
+    return p.resolve()
+
+
 def load_registry() -> dict:
     if not REGISTRY_PATH.exists():
-        return {}
+        return {k: dict(v) for k, v in DEFAULT_REGISTRY.items()}
     try:
         data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -1944,7 +1962,7 @@ def launch_hub_in_background(port: int, host: str = "127.0.0.1") -> bool:
 def _probe_project_entry(name: str, info: dict) -> dict:
     root_str = str(info.get("root", "")).strip()
     port = int(info.get("port", 0) or 0)
-    root_path = Path(root_str).resolve() if root_str else None
+    root_path = resolve_registry_root(root_str)
     exists = bool(root_path and root_path.is_dir())
     running = False
     dev_running = False
@@ -1992,7 +2010,7 @@ def _excluded_ports_for(registry: dict, alias: str, root_dir: Path) -> set[int]:
         reg_root = v.get("root", "")
         if reg_root:
             try:
-                if Path(reg_root).resolve() == root_dir:
+                if resolve_registry_root(reg_root) == root_dir:
                     continue
             except Exception:
                 pass
@@ -2172,9 +2190,9 @@ def hub_start_project(name: str) -> dict:
         raise ValueError(f"Project '{alias}' not found in registry.")
     info = registry[alias]
     root_str = str(info.get("root", "")).strip()
-    root_dir = Path(root_str).resolve()
-    if not root_dir.is_dir():
-        raise ValueError(f"Project directory does not exist: {root_dir}")
+    root_dir = resolve_registry_root(root_str)
+    if not root_dir or not root_dir.is_dir():
+        raise ValueError(f"Project directory does not exist: {root_dir or root_str}")
     preferred_port = int(info.get("port", 0) or 0)
     excluded = _excluded_ports_for(registry, alias, root_dir)
     port, already_running = resolve_project_port(
@@ -2185,7 +2203,8 @@ def hub_start_project(name: str) -> dict:
     )
     if port != preferred_port:
         updated_info = dict(info)
-        updated_info["root"] = str(root_dir)
+        if not updated_info.get("root"):
+            updated_info["root"] = str(root_dir)
         updated_info["port"] = port
         registry[alias] = updated_info
         save_registry(registry)
@@ -2210,7 +2229,7 @@ def hub_stop_project(name: str) -> dict:
     info = registry[alias]
     port = int(info.get("port", 0) or 0)
     root_str = str(info.get("root", "")).strip()
-    root_dir = Path(root_str).resolve() if root_str else None
+    root_dir = resolve_registry_root(root_str)
     stopped = bool(port and stop_running_project(port, root_dir if (root_dir and root_dir.is_dir()) else None))
     return {"ok": True, "name": alias, "stopped": stopped}
 
@@ -2431,7 +2450,10 @@ def main():
         saved_root = reg_entry.get("root", "")
         if not saved_root:
             raise SystemExit(f"Error: project alias '{alias}' is not registered. Pass --root on first run.")
-        ROOT_DIR = Path(saved_root).resolve()
+        resolved = resolve_registry_root(saved_root)
+        if not resolved:
+            raise SystemExit(f"Error: invalid path for project alias '{alias}'.")
+        ROOT_DIR = resolved
     else:
         ROOT_DIR = Path.cwd().resolve()
 

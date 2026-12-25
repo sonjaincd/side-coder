@@ -97,6 +97,7 @@
     }
     .card:hover { border-color: #4f4f4f; }
     .card.running { border-color: #238636; }
+    .card.missing { border-color: #9e6a03; border-style: dashed; }
     .card-top {
       display: flex;
       align-items: center;
@@ -380,7 +381,7 @@
         stopBtn: '⏹ 停止',
         removeBtn: '移除',
         devRunning: '🌐 Dev 运行中',
-        pathMissing: '⚠ 目录不存在',
+        pathMissing: '⚠ 未找到项目目录（可能已被移动或删除）',
         modalTitle: '添加项目',
         editModalTitle: '编辑项目',
         browseBtn: '📂 选择',
@@ -423,7 +424,7 @@
         stopBtn: '⏹ Stop',
         removeBtn: 'Remove',
         devRunning: '🌐 Dev Running',
-        pathMissing: '⚠ Directory missing',
+        pathMissing: '⚠ Project directory not found (moved or deleted)',
         modalTitle: 'Add Project',
         editModalTitle: 'Edit Project',
         browseBtn: '📂 Browse',
@@ -537,7 +538,7 @@
           ? '<div class="card-desc" title="' + escapeHtml(p.description) + '">' + escapeHtml(p.description) + '</div>'
           : '';
         return (
-          '<div class="card ' + (p.running ? 'running' : '') + '">' +
+          '<div class="card ' + (p.running ? 'running' : (p.exists ? '' : 'missing')) + '">' +
             '<div class="card-top">' +
               '<div class="card-title">' +
                 '<span class="dot ' + dotCls + '"></span>' +

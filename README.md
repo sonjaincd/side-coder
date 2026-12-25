@@ -6,6 +6,10 @@ A zero-dependency local code workbench built specifically for **browser sidebar 
 
 > **Note on AI capability**: Side Coder provides full-DOM context visibility and the local patch/test/dev-server execution loop. Actual code comprehension and editing quality is determined by the sidebar AI model you use.
 
+## Demo
+
+https://github.com/user-attachments/assets/08b9b322-bcd6-412f-b029-421ef0185007
+
 ## Why Side Coder?
 
 Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scrolling for performance, meaning only a few dozen visible lines exist in the DOM at any time. Sidebar AI assistants therefore cannot read full file context or inspect multiple files together.
@@ -29,7 +33,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Lightweight Inline Editing**: Edit multiple files simultaneously (`Tab` indent, `Ctrl+S` save) with automatic unsaved draft warnings.
 - **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
 - **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, and optional auto-restart after applying patches or saving code.
-- **Hub Launcher Dashboard (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) to view all registered projects, inspect live server/Dev Server status, one-click start/open/stop, and add new projects directly from the browser.
+- **Hub Launcher Dashboard (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) to view all registered projects, filter running instances, edit project descriptions, one-click start/open/stop, and add new projects with a native OS folder picker (Windows & macOS).
 - **Multi-Project Isolation & Aliases**: Auto-assigns stable ports (`50000–65000`), remembers `--name` aliases, and supports silent background mode (`--bg`).
 
 ## Command Palette Reference (`/` or `Ctrl+K`)
@@ -55,7 +59,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 Requires Python 3.10+.
 
 ```bash
-# Recommended: Launch the Hub dashboard in background ([http://127.0.0.1:49999](http://127.0.0.1:49999))
+# Recommended: Launch the Hub dashboard in background (http://127.0.0.1:49999)
 # Bookmark it to add, start, open, and stop all projects from the browser
 python side_server.py --hub --bg
 
@@ -92,6 +96,10 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 
 > **关于 AI 能力说明**：Side Coder 负责提供完整 DOM 上下文与本地补丁/测试/服务执行闭环；实际的代码理解与修改能力由你所使用的侧栏 AI 模型本身决定。
 
+### 演示视频
+
+https://github.com/user-attachments/assets/08b9b322-bcd6-412f-b029-421ef0185007
+
 ### 为什么做这个工具？
 
 主流 Web IDE（如 `code-server` / Monaco Editor）为了性能默认开启虚拟滚动，页面 DOM 中同一时间只渲染屏幕可见的几十行代码，导致浏览器侧栏 AI 无法读全上下文，也难以同时查看多个文件。
@@ -115,7 +123,7 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 - **轻量在线编辑与草稿缓存**：支持多文件同时编辑（`Tab` 缩进、`Ctrl+S` 保存），未保存草稿自动缓存并防误丢提醒。
 - **本地会话安全保护**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并在后端校验请求令牌与本机 `Origin`。
 - **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览，以及在应用补丁或保存代码后自动重启服务。
-- **Hub 总控台（`--hub`）**：固定端口的项目启动中心（默认 `http://127.0.0.1:49999`），可在浏览器中总览所有已注册项目与运行状态，一键启动、打开、停止或添加新项目，彻底告别反复开命令行。
+- **Hub 总控台（`--hub`）**：固定端口的项目启动中心（默认 `http://127.0.0.1:49999`），可在浏览器中总览所有已注册项目与运行状态，支持「只看运行中」筛选、项目描述编辑、一键启停/打开，以及调用系统原生文件夹选择器（兼容 Windows/macOS）添加新项目。
 - **多项目隔离与别名管理**：自动在 `50000-65000` 分配固定端口，支持 `--name` 别名记忆与 `--bg` 后台静默运行。
 
 ### 快速开始
@@ -123,7 +131,7 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 需要 Python 3.10+。
 
 ```bash
-# 推荐：后台启动 Hub 总控台（默认 [http://127.0.0.1:49999](http://127.0.0.1:49999)）
+# 推荐：后台启动 Hub 总控台（默认 http://127.0.0.1:49999）
 # 存为浏览器书签，以后直接在网页里添加、启动、切换和停止所有项目
 python side_server.py --hub --bg
 
@@ -143,6 +151,8 @@ python side_server.py --hub --stop
 ```
 
 ### 运行测试
+
+`tests/` 目录内置基于 Python `unittest` 的自动化回归测试（覆盖补丁解析、失配诊断、完整性校验、备份回滚、冲突检测、回收站、安全校验与 Git 提交），所有用例均在隔离的临时目录中运行。
 
 ```bash
 python -m unittest discover -s tests -v

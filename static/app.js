@@ -1868,10 +1868,15 @@ function renderDevModalState(status, syncInputs = false) {
     }
   }
 
+  const startBtn = document.getElementById('dev-start-btn');
   const stopBtn = document.getElementById('dev-stop-btn');
   const restartBtn = document.getElementById('dev-restart-btn');
-  if (stopBtn) stopBtn.disabled = !status.running;
-  if (restartBtn) restartBtn.disabled = !status.running;
+  const openBtn = document.getElementById('dev-open-btn');
+  const isRunning = Boolean(status.running);
+  if (startBtn) startBtn.disabled = isRunning;
+  if (stopBtn) stopBtn.disabled = !isRunning;
+  if (restartBtn) restartBtn.disabled = !isRunning;
+  if (openBtn) openBtn.disabled = !isRunning;
 
   const logBox = document.getElementById('dev-log-box');
   if (logBox) {
