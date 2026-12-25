@@ -143,6 +143,16 @@
       word-break: break-all;
       line-height: 1.4;
     }
+    .card-desc {
+      font-size: 12px;
+      color: #cccccc;
+      line-height: 1.45;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
     .card-meta {
       display: flex;
       align-items: center;
@@ -227,6 +237,9 @@
       outline: none;
     }
     .field input[type="text"]:focus { border-color: #0e639c; }
+    .field input[type="text"]:disabled { opacity: 0.6; cursor: not-allowed; background: #2b2b2b; color: #9e9e9e; }
+    .input-row { display: flex; gap: 6px; align-items: stretch; }
+    .input-row input[type="text"] { flex: 1; min-width: 0; }
     .check-row {
       display: flex;
       align-items: center;
@@ -282,7 +295,13 @@
 
   <div class="container">
     <div class="section-head">
-      <span id="summary-text">正在加载项目...</span>
+      <div style="display:flex; align-items:center; gap:14px;">
+        <span id="summary-text">正在加载项目...</span>
+        <label class="check-row" style="font-size:12px; color:#ccc;">
+          <input type="checkbox" id="cb-only-running" onchange="toggleOnlyRunning(this.checked)" />
+          <span id="lbl-only-running">只看运行中</span>
+        </label>
+      </div>
       <span id="hub-port-text" style="font-family:Consolas,monospace;"></span>
     </div>
     <div id="grid" class="grid"></div>
@@ -301,16 +320,25 @@
         </div>
         <div class="field">
           <label id="lbl-root">项目根目录路径</label>
-          <input type="text" id="input-root" placeholder="例如：D:\projects\my-app" />
+          <div class="input-row">
+            <input type="text" id="input-root" placeholder="例如：D:\projects\my-app" />
+            <button type="button" class="secondary" id="btn-browse" onclick="browseRootDir()">📂 选择</button>
+          </div>
         </div>
-        <label class="check-row">
-          <input type="checkbox" id="cb-create" />
-          <span id="lbl-create">目录不存在时自动创建</span>
-        </label>
-        <label class="check-row">
-          <input type="checkbox" id="cb-start" checked />
-          <span id="lbl-start">添加后立即启动并打开</span>
-        </label>
+        <div class="field">
+          <label id="lbl-desc">项目描述（可选）</label>
+          <input type="text" id="input-desc" maxlength="80" placeholder="一句话说明项目用途（最多 80 字）" />
+        </div>
+        <div id="add-only-fields" style="display:flex; flex-direction:column; gap:10px;">
+          <label class="check-row">
+            <input type="checkbox" id="cb-create" />
+            <span id="lbl-create">目录不存在时自动创建</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="cb-start" checked />
+            <span id="lbl-start">添加后立即启动并打开</span>
+          </label>
+        </div>
       </div>
       <div class="modal-foot">
         <button class="secondary" onclick="closeAddModal()" id="btn-cancel">取消</button>
@@ -343,23 +371,34 @@
         langSwitch: 'EN',
         summary: (total, running) => `共 ${total} 个项目 · ${running} 个运行中`,
         empty: '还没有注册任何项目，点击右上角「+ 添加项目」开始吧。',
+        emptyRunning: '当前没有运行中的项目。',
+        onlyRunning: '只看运行中',
         openBtn: '↗ 打开',
-        startBtn: '▶ 启动并打开',
+        startBtn: '▶ 启动',
         starting: '启动中...',
+        startedMsg: (n) => '已启动 ' + n,
         stopBtn: '⏹ 停止',
         removeBtn: '移除',
         devRunning: '🌐 Dev 运行中',
         pathMissing: '⚠ 目录不存在',
         modalTitle: '添加项目',
+        editModalTitle: '编辑项目',
+        browseBtn: '📂 选择',
+        browsing: '选择中...',
         close: '关闭',
         cancel: '取消',
         submit: '确定',
         lblName: '项目别名 (--name)',
         lblRoot: '项目根目录路径',
+        lblDesc: '项目描述（可选）',
         lblCreate: '目录不存在时自动创建',
         lblStart: '添加后立即启动并打开',
         phName: '例如：my-app',
         phRoot: '例如：D:\\projects\\my-app',
+        phDesc: '一句话说明项目用途（最多 80 字）',
+        editDescTitle: '编辑项目描述',
+        editDescPrompt: '输入项目简短描述（最多 80 字，留空则清除）：',
+        descSaved: (n) => '已更新 ' + n + ' 的描述',
         confirmRemove: (n) => `确定从列表中移除「${n}」吗？（不会删除本地文件，若正在运行会先停止）`,
         confirmStopAll: '确定停止所有正在运行的项目吗？',
         confirmStopHub: '确定关闭 Side Coder Hub 总控台吗？（已启动的项目不会受影响）',
@@ -375,23 +414,34 @@
         langSwitch: '中文',
         summary: (total, running) => `${total} projects · ${running} running`,
         empty: 'No registered projects yet. Click "+ Add Project" to get started.',
+        emptyRunning: 'No running projects.',
+        onlyRunning: 'Running only',
         openBtn: '↗ Open',
-        startBtn: '▶ Start & Open',
+        startBtn: '▶ Start',
         starting: 'Starting...',
+        startedMsg: (n) => 'Started ' + n,
         stopBtn: '⏹ Stop',
         removeBtn: 'Remove',
         devRunning: '🌐 Dev Running',
         pathMissing: '⚠ Directory missing',
         modalTitle: 'Add Project',
+        editModalTitle: 'Edit Project',
+        browseBtn: '📂 Browse',
+        browsing: 'Picking...',
         close: 'Close',
         cancel: 'Cancel',
         submit: 'Save',
         lblName: 'Project Alias (--name)',
         lblRoot: 'Project Root Directory',
+        lblDesc: 'Description (optional)',
         lblCreate: 'Create directory if it does not exist',
         lblStart: 'Start & open immediately after adding',
         phName: 'e.g. my-app',
         phRoot: 'e.g. D:\\projects\\my-app',
+        phDesc: 'Short one-line description (max 80 chars)',
+        editDescTitle: 'Edit description',
+        editDescPrompt: 'Enter a short project description (max 80 chars, empty to clear):',
+        descSaved: (n) => 'Updated description for ' + n,
         confirmRemove: (n) => `Remove "${n}" from Hub? (Local files are kept; running server will be stopped.)`,
         confirmStopAll: 'Stop all running project servers?',
         confirmStopHub: 'Stop Side Coder Hub? (Running project servers will stay alive.)',
@@ -404,6 +454,8 @@
 
     let lang = localStorage.getItem('sidecoder_lang') === 'en' ? 'en' : 'zh';
     let projects = [];
+    let onlyRunning = false;
+    let editingProject = null;
 
     function t(key, ...args) {
       const val = I18N[lang][key];
@@ -428,16 +480,25 @@
       document.getElementById('btn-refresh').textContent = t('refreshBtn');
       document.getElementById('btn-stop-all').textContent = t('stopAllBtn');
       document.getElementById('btn-lang').textContent = t('langSwitch');
-      document.getElementById('modal-title').textContent = t('modalTitle');
+      document.getElementById('modal-title').textContent = editingProject ? t('editModalTitle') : t('modalTitle');
+      document.getElementById('btn-browse').textContent = t('browseBtn');
       document.getElementById('btn-modal-close').textContent = t('close');
       document.getElementById('btn-cancel').textContent = t('cancel');
       document.getElementById('btn-submit').textContent = t('submit');
       document.getElementById('lbl-name').textContent = t('lblName');
       document.getElementById('lbl-root').textContent = t('lblRoot');
+      document.getElementById('lbl-desc').textContent = t('lblDesc');
       document.getElementById('lbl-create').textContent = t('lblCreate');
       document.getElementById('lbl-start').textContent = t('lblStart');
       document.getElementById('input-name').placeholder = t('phName');
       document.getElementById('input-root').placeholder = t('phRoot');
+      document.getElementById('input-desc').placeholder = t('phDesc');
+      document.getElementById('lbl-only-running').textContent = t('onlyRunning');
+      renderProjects();
+    }
+
+    function toggleOnlyRunning(checked) {
+      onlyRunning = Boolean(checked);
       renderProjects();
     }
 
@@ -451,11 +512,13 @@
       const grid = document.getElementById('grid');
       const runningCount = projects.filter(p => p.running).length;
       document.getElementById('summary-text').textContent = t('summary', projects.length, runningCount);
-      if (!projects.length) {
-        grid.innerHTML = `<div class="empty" style="grid-column:1/-1;">${escapeHtml(t('empty'))}</div>`;
+      const visibleProjects = onlyRunning ? projects.filter(p => p.running) : projects;
+      if (!visibleProjects.length) {
+        const emptyText = projects.length ? t('emptyRunning') : t('empty');
+        grid.innerHTML = '<div class="empty" style="grid-column:1/-1;">' + escapeHtml(emptyText) + '</div>';
         return;
       }
-      grid.innerHTML = projects.map(p => {
+      grid.innerHTML = visibleProjects.map(p => {
         const dotCls = p.running ? 'running' : (p.exists ? '' : 'missing');
         const devHtml = p.running && p.dev_running
           ? (p.dev_url
@@ -463,27 +526,36 @@
             : `<span class="dev-pill">${escapeHtml(t('devRunning'))}</span>`)
           : '';
         const missingHtml = !p.exists ? `<span class="warn-pill">${escapeHtml(t('pathMissing'))}</span>` : '';
-        const mainBtn = p.running
-          ? `<button class="success" onclick="window.open('${escapeHtml(p.url)}', '_blank', 'noopener')">${escapeHtml(t('openBtn'))}</button>
-             <button class="secondary" onclick="stopProject('${escapeHtml(p.name)}')">${escapeHtml(t('stopBtn'))}</button>`
-          : `<button onclick="startAndOpen('${escapeHtml(p.name)}', this)" ${p.exists ? '' : 'disabled'}>${escapeHtml(t('startBtn'))}</button>`;
-        return `
-          <div class="card ${p.running ? 'running' : ''}">
-            <div class="card-top">
-              <div class="card-title">
-                <span class="dot ${dotCls}"></span>
-                <span class="name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
-              </div>
-              <span class="port-badge">:${escapeHtml(p.port || '-')}</span>
-            </div>
-            <div class="card-path">${escapeHtml(p.root)}</div>
-            <div class="card-meta">${devHtml}${missingHtml}</div>
-            <div class="card-actions">
-              ${mainBtn}
-              <span class="spacer"></span>
-              <button class="secondary" style="padding:5px 8px; font-size:12px;" onclick="removeProject('${escapeHtml(p.name)}')">${escapeHtml(t('removeBtn'))}</button>
-            </div>
-          </div>`;
+        const safeName = escapeHtml(p.name);
+        const safeUrl = escapeHtml(p.url);
+        const toggleBtn = p.running
+          ? '<button class="secondary" onclick="stopProject(\'' + safeName + '\')">' + escapeHtml(t('stopBtn')) + '</button>'
+          : '<button onclick="startProject(\'' + safeName + '\', this)" ' + (p.exists ? '' : 'disabled') + '>' + escapeHtml(t('startBtn')) + '</button>';
+        const openBtn = '<button class="' + (p.running ? 'success' : 'secondary') + '" onclick="window.open(\'' + safeUrl + '\', \'_blank\', \'noopener\')" ' + (p.running ? '' : 'disabled') + '>' + escapeHtml(t('openBtn')) + '</button>';
+        const mainBtn = toggleBtn + openBtn;
+        const descHtml = p.description
+          ? '<div class="card-desc" title="' + escapeHtml(p.description) + '">' + escapeHtml(p.description) + '</div>'
+          : '';
+        return (
+          '<div class="card ' + (p.running ? 'running' : '') + '">' +
+            '<div class="card-top">' +
+              '<div class="card-title">' +
+                '<span class="dot ' + dotCls + '"></span>' +
+                '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
+              '</div>' +
+              '<span class="port-badge">:' + escapeHtml(p.port || '-') + '</span>' +
+            '</div>' +
+            descHtml +
+            '<div class="card-path">' + escapeHtml(p.root) + '</div>' +
+            '<div class="card-meta">' + devHtml + missingHtml + '</div>' +
+            '<div class="card-actions">' +
+              mainBtn +
+              '<span class="spacer"></span>' +
+              '<button class="secondary" style="padding:5px 8px; font-size:12px;" title="' + escapeHtml(t('editDescTitle')) + '" onclick="openEditModal(\'' + safeName + '\')">✎</button>' +
+              '<button class="secondary" style="padding:5px 8px; font-size:12px;" onclick="removeProject(\'' + safeName + '\')">' + escapeHtml(t('removeBtn')) + '</button>' +
+            '</div>' +
+          '</div>'
+        );
       }).join('');
     }
 
@@ -498,7 +570,7 @@
       }
     }
 
-    async function startAndOpen(name, btn) {
+    async function startProject(name, btn) {
       if (btn) { btn.disabled = true; btn.textContent = t('starting'); }
       try {
         const res = await fetch('/api/hub/projects/start', {
@@ -510,7 +582,7 @@
         if (data.error) {
           showToast(data.error, 'error');
         } else {
-          window.open(data.url, '_blank', 'noopener');
+          showToast(t('startedMsg', name), 'success');
         }
       } catch (e) {
         showToast(e.message, 'error');
@@ -568,31 +640,114 @@
       await refreshProjects();
     }
 
+    async function browseRootDir() {
+      const btn = document.getElementById('btn-browse');
+      const rootInput = document.getElementById('input-root');
+      const nameInput = document.getElementById('input-name');
+      btn.disabled = true;
+      btn.textContent = t('browsing');
+      try {
+        const res = await fetch('/api/hub/browse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ initial_dir: rootInput.value.trim() }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+        } else if (data.path) {
+          rootInput.value = data.path;
+          if (!nameInput.value.trim()) {
+            const parts = data.path.replace(/[\\/]+$/, '').split(/[\\/]/);
+            const base = parts[parts.length - 1] || '';
+            if (base) nameInput.value = base;
+          }
+        }
+      } catch (e) {
+        showToast(e.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t('browseBtn');
+      }
+    }
+
     function openAddModal() {
-      document.getElementById('input-name').value = '';
-      document.getElementById('input-root').value = '';
+      editingProject = null;
+      document.getElementById('modal-title').textContent = t('modalTitle');
+      const nameEl = document.getElementById('input-name');
+      const rootEl = document.getElementById('input-root');
+      const descEl = document.getElementById('input-desc');
+      const browseBtn = document.getElementById('btn-browse');
+      nameEl.value = '';
+      rootEl.value = '';
+      descEl.value = '';
+      nameEl.disabled = false;
+      rootEl.disabled = false;
+      browseBtn.disabled = false;
+      browseBtn.style.display = '';
+      document.getElementById('add-only-fields').style.display = 'flex';
       document.getElementById('cb-create').checked = false;
       document.getElementById('cb-start').checked = true;
       document.getElementById('add-modal').classList.add('open');
-      setTimeout(() => document.getElementById('input-name').focus(), 50);
+      setTimeout(() => nameEl.focus(), 50);
+    }
+
+    function openEditModal(name) {
+      const proj = projects.find(p => p.name === name);
+      if (!proj) return;
+      editingProject = name;
+      document.getElementById('modal-title').textContent = t('editModalTitle');
+      const nameEl = document.getElementById('input-name');
+      const rootEl = document.getElementById('input-root');
+      const descEl = document.getElementById('input-desc');
+      const browseBtn = document.getElementById('btn-browse');
+      nameEl.value = proj.name || '';
+      rootEl.value = proj.root || '';
+      descEl.value = proj.description || '';
+      nameEl.disabled = true;
+      rootEl.disabled = true;
+      browseBtn.disabled = true;
+      browseBtn.style.display = 'none';
+      document.getElementById('add-only-fields').style.display = 'none';
+      document.getElementById('add-modal').classList.add('open');
+      setTimeout(() => { descEl.focus(); descEl.select(); }, 50);
     }
 
     function closeAddModal() {
+      editingProject = null;
       document.getElementById('add-modal').classList.remove('open');
     }
 
     async function submitAddProject() {
-      const name = document.getElementById('input-name').value.trim();
-      const root = document.getElementById('input-root').value.trim();
-      const create = document.getElementById('cb-create').checked;
-      const start = document.getElementById('cb-start').checked;
+      const description = document.getElementById('input-desc').value.trim().slice(0, 80);
       const btn = document.getElementById('btn-submit');
       btn.disabled = true;
       try {
+        if (editingProject) {
+          const targetName = editingProject;
+          const res = await fetch('/api/hub/projects/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: targetName, description }),
+          });
+          const data = await res.json();
+          if (data.error) {
+            showToast(data.error, 'error');
+          } else {
+            closeAddModal();
+            showToast(t('descSaved', targetName), 'success');
+            await refreshProjects();
+          }
+          return;
+        }
+        const name = document.getElementById('input-name').value.trim();
+        const root = document.getElementById('input-root').value.trim();
+        const create = document.getElementById('cb-create').checked;
+        const start = document.getElementById('cb-start').checked;
         const res = await fetch('/api/hub/projects/add', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, root, create, start }),
+          body: JSON.stringify({ name, root, description, create, start }),
         });
         const data = await res.json();
         if (data.error) {

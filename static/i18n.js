@@ -269,6 +269,8 @@
       loadingPreview: '正在解析补丁并计算 Diff...',
       loadingApply: '正在写入文件并备份...',
       loadingSelect: '正在自动勾选并加载文件...',
+      loadingGitCommit: '正在提交到本地仓库，请稍候...',
+      loadingGitPush: '正在提交并推送到远程仓库，请稍候...',
       protocolBody: [
         '【给 AI 的代码修改输出规范】',
         '当你需要修改当前工作台中的代码时，请直接在代码块内按以下格式输出（支持一次修改多个 FILE）：',
@@ -561,6 +563,8 @@
       loadingPreview: 'Parsing patch & computing diff...',
       loadingApply: 'Applying changes & creating backup...',
       loadingSelect: 'Auto-selecting & loading files...',
+      loadingGitCommit: 'Committing to local repository...',
+      loadingGitPush: 'Committing & pushing to remote repository...',
       protocolBody: [
         '[Code Modification Protocol for AI]',
         'When modifying code in this workspace, output directly in a code block using the following format (multiple FILE sections supported):',

@@ -1402,6 +1402,7 @@ async function submitGitAction(shouldPush) {
   const origText = shouldPush ? pushBtn.textContent : commitBtn.textContent;
   if (shouldPush) pushBtn.textContent = t('gitPushing');
   else commitBtn.textContent = t('gitCommitting');
+  showLoading(shouldPush ? t('loadingGitPush') : t('loadingGitCommit'));
 
   try {
     const res = await fetch('/api/git/commit', {
@@ -1423,6 +1424,7 @@ async function submitGitAction(shouldPush) {
   } catch (e) {
     showToast(t('gitErrToast', { err: e.message }), 'error');
   } finally {
+    hideLoading();
     if (shouldPush) pushBtn.textContent = origText;
     else commitBtn.textContent = origText;
   }
@@ -2396,6 +2398,8 @@ cmdInputEl.addEventListener('keydown', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const loadingMask = document.getElementById('loading-mask');
+    if (loadingMask && loadingMask.classList.contains('open')) return;
     document.querySelectorAll('.modal-mask.open').forEach(m => m.classList.remove('open'));
     stopDevLogPolling();
     return;

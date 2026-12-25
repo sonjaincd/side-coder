@@ -1963,6 +1963,7 @@ def _probe_project_entry(name: str, info: dict) -> dict:
         "name": name,
         "root": root_str,
         "port": port,
+        "description": str(info.get("description", "") or "").strip(),
         "url": f"http://127.0.0.1:{port}" if port else "",
         "exists": exists,
         "running": running,
@@ -1975,10 +1976,9 @@ def list_hub_projects() -> list[dict]:
     registry = load_registry()
     if not registry:
         return []
-    entries = sorted(registry.items())
+    entries = list(reversed(list(registry.items())))
     with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
         results = list(pool.map(lambda kv: _probe_project_entry(kv[0], kv[1]), entries))
-    results.sort(key=lambda x: (not x["running"], x["name"].lower()))
     return results
 
 
@@ -2000,9 +2000,16 @@ def _excluded_ports_for(registry: dict, alias: str, root_dir: Path) -> set[int]:
     return excluded
 
 
-def hub_add_project(name: str, root: str, create: bool = False, start: bool = False) -> dict:
+def hub_add_project(
+    name: str,
+    root: str,
+    create: bool = False,
+    start: bool = False,
+    description: str = "",
+) -> dict:
     alias = str(name or "").strip()
     root_raw = str(root or "").strip()
+    desc = str(description or "").strip()[:120]
     if not alias:
         raise ValueError("Project name is required.")
     if not root_raw:
@@ -2026,7 +2033,10 @@ def hub_add_project(name: str, root: str, create: bool = False, start: bool = Fa
         preferred_port=preferred_port,
         excluded_ports=excluded,
     )
-    registry[alias] = {"root": str(root_dir), "port": port}
+    entry = {"root": str(root_dir), "port": port}
+    if desc:
+        entry["description"] = desc
+    registry[alias] = entry
     save_registry(registry)
 
     started = already_running
@@ -2039,9 +2049,120 @@ def hub_add_project(name: str, root: str, create: bool = False, start: bool = Fa
         "name": alias,
         "root": str(root_dir),
         "port": port,
+        "description": desc,
         "url": f"http://127.0.0.1:{port}",
         "running": started,
     }
+
+
+def hub_update_project_description(name: str, description: str = "") -> dict:
+    alias = str(name or "").strip()
+    desc = str(description or "").strip()[:120]
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    entry = dict(registry[alias])
+    if desc:
+        entry["description"] = desc
+    else:
+        entry.pop("description", None)
+    registry[alias] = entry
+    save_registry(registry)
+    return {"ok": True, "name": alias, "description": desc}
+
+
+def hub_pick_directory(initial_dir: str = "") -> dict:
+    init_str = str(initial_dir or "").strip()
+    if init_str:
+        try:
+            p = Path(init_str).expanduser().resolve()
+            if p.is_dir():
+                init_str = str(p)
+            elif p.parent.is_dir():
+                init_str = str(p.parent)
+            else:
+                init_str = ""
+        except Exception:
+            init_str = ""
+    if sys.platform == "darwin":
+        script = (
+            "on run argv\n"
+            '  if (count of argv) > 0 and item 1 of argv is not "" then\n'
+            "    set initLoc to POSIX file (item 1 of argv)\n"
+            "    set chosen to choose folder default location initLoc\n"
+            "  else\n"
+            "    set chosen to choose folder\n"
+            "  end if\n"
+            "  return POSIX path of chosen\n"
+            "end run"
+        )
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", script, init_str],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": True, "path": "", "cancelled": True}
+        except Exception as e:
+            raise RuntimeError(f"Failed to open macOS folder picker: {e}")
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip()
+            if "-128" in err or "User canceled" in err:
+                return {"ok": True, "path": "", "cancelled": True}
+            raise RuntimeError(f"Folder picker failed: {err}")
+        picked = (proc.stdout or "").strip()
+        if picked:
+            picked = str(Path(picked).resolve())
+        return {"ok": True, "path": picked, "cancelled": not bool(picked)}
+
+    code = (
+        "import os, sys, tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "if os.name == 'nt':\n"
+        "    try:\n"
+        "        import ctypes\n"
+        "        ctypes.windll.shcore.SetProcessDpiAwareness(2)\n"
+        "    except Exception:\n"
+        "        try:\n"
+        "            ctypes.windll.user32.SetProcessDPIAware()\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "root = tk.Tk()\n"
+        "root.withdraw()\n"
+        "try:\n"
+        "    root.attributes('-topmost', True)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "init_dir = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None\n"
+        "path = filedialog.askdirectory(initialdir=init_dir) or ''\n"
+        "print(path)\n"
+    )
+    kwargs: dict = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 120,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run([sys.executable, "-c", code, init_str], **kwargs)
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "path": "", "cancelled": True}
+    except Exception as e:
+        raise RuntimeError(f"Failed to open folder picker: {e}")
+    if proc.returncode != 0:
+        err = (proc.stderr or "").strip()
+        raise RuntimeError(f"Folder picker unavailable: {err or 'tkinter not installed'}")
+    picked = (proc.stdout or "").strip()
+    if picked:
+        picked = str(Path(picked).resolve())
+    return {"ok": True, "path": picked, "cancelled": not bool(picked)}
 
 
 def hub_start_project(name: str) -> dict:
@@ -2063,7 +2184,10 @@ def hub_start_project(name: str) -> dict:
         excluded_ports=excluded,
     )
     if port != preferred_port:
-        registry[alias] = {"root": str(root_dir), "port": port}
+        updated_info = dict(info)
+        updated_info["root"] = str(root_dir)
+        updated_info["port"] = port
+        registry[alias] = updated_info
         save_registry(registry)
     if not already_running:
         ok = launch_in_background(root_dir, port, alias)
@@ -2188,7 +2312,19 @@ class HubHandler(BaseHTTPRequestHandler):
                     payload.get("root", ""),
                     create=bool(payload.get("create", False)),
                     start=bool(payload.get("start", False)),
+                    description=str(payload.get("description", "")),
                 )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/update":
+                res = hub_update_project_description(
+                    payload.get("name", ""),
+                    str(payload.get("description", "")),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/browse":
+                res = hub_pick_directory(str(payload.get("initial_dir", "")))
                 self._send_json(res)
                 return
             if parsed.path == "/api/hub/projects/start":
