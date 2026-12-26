@@ -38,6 +38,7 @@ let metaInfo = {
   dev_server_cmd: "",
   dev_server_url: "",
   dev_server_auto_restart: false,
+  dev_server_pin_hub: false,
   dev_server_running: false,
 };
 
@@ -1535,7 +1536,10 @@ async function tryHandleSelectCommand(rawText) {
   const candidates = [];
   const firstTail = lines[startIdx].trim().replace(/^(SELECT_ADD|SELECT):/i, '').trim();
   if (firstTail && !firstTail.startsWith('（') && !firstTail.startsWith('(')) {
-    candidates.push(firstTail);
+    firstTail.split(/[,，]/).forEach(seg => {
+      const cleaned = seg.trim().replace(/^['"`]|['"`]$/g, '').replace(/\\/g, '/').replace(/^\.?\//, '');
+      if (cleaned) candidates.push(cleaned);
+    });
   }
   for (let i = startIdx + 1; i < lines.length; i++) {
     const trimmed = lines[i].trim();
@@ -1945,12 +1949,39 @@ function updateDevBtn(status) {
   }
 }
 
+function syncDevPinHubState() {
+  const cmd = (document.getElementById('dev-cmd-input')?.value || '').trim();
+  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const pinEl = document.getElementById('dev-pin-hub-cb');
+  const labelEl = document.getElementById('dev-pin-hub-label');
+  const saveBtn = document.getElementById('dev-save-btn');
+  const startBtn = document.getElementById('dev-start-btn');
+  const hasCmd = Boolean(cmd);
+  const hasSavedCfg = Boolean((metaInfo.dev_server_cmd || '').trim() || (metaInfo.dev_server_url || '').trim());
+  const isRunning = Boolean(lastDevStatus && lastDevStatus.running);
+  if (pinEl) {
+    pinEl.disabled = !hasCmd;
+    if (!hasCmd) pinEl.checked = false;
+  }
+  if (labelEl) {
+    labelEl.style.opacity = hasCmd ? '' : '0.45';
+    labelEl.style.cursor = hasCmd ? 'pointer' : 'not-allowed';
+  }
+  if (saveBtn) {
+    saveBtn.disabled = !hasCmd && !url && !hasSavedCfg;
+  }
+  if (startBtn) {
+    startBtn.disabled = isRunning || !hasCmd;
+  }
+}
+
 function renderDevModalState(status, syncInputs = false) {
   if (!status) return;
   lastDevStatus = status;
   metaInfo.dev_server_cmd = status.command || '';
   metaInfo.dev_server_url = status.url || '';
   metaInfo.dev_server_auto_restart = Boolean(status.auto_restart);
+  metaInfo.dev_server_pin_hub = Boolean(status.pin_hub);
   metaInfo.dev_server_running = Boolean(status.running);
   updateDevBtn(status);
 
@@ -1958,10 +1989,13 @@ function renderDevModalState(status, syncInputs = false) {
     const cmdEl = document.getElementById('dev-cmd-input');
     const urlEl = document.getElementById('dev-url-input');
     const cbEl = document.getElementById('dev-auto-restart-cb');
+    const pinEl = document.getElementById('dev-pin-hub-cb');
     if (cmdEl) cmdEl.value = status.command || '';
     if (urlEl) urlEl.value = status.url || '';
     if (cbEl) cbEl.checked = Boolean(status.auto_restart);
+    if (pinEl) pinEl.checked = Boolean(status.pin_hub);
   }
+  syncDevPinHubState();
 
   const badge = document.getElementById('dev-status-badge');
   if (badge) {
@@ -1977,15 +2011,14 @@ function renderDevModalState(status, syncInputs = false) {
     }
   }
 
-  const startBtn = document.getElementById('dev-start-btn');
   const stopBtn = document.getElementById('dev-stop-btn');
   const restartBtn = document.getElementById('dev-restart-btn');
   const openBtn = document.getElementById('dev-open-btn');
   const isRunning = Boolean(status.running);
-  if (startBtn) startBtn.disabled = isRunning;
   if (stopBtn) stopBtn.disabled = !isRunning;
   if (restartBtn) restartBtn.disabled = !isRunning;
   if (openBtn) openBtn.disabled = !isRunning;
+  syncDevPinHubState();
 
   const logBox = document.getElementById('dev-log-box');
   if (logBox) {
@@ -2028,11 +2061,12 @@ async function saveDevConfig(silent = false) {
   const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
   const url = (document.getElementById('dev-url-input')?.value || '').trim();
   const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
+  const pin_hub = Boolean(command && document.getElementById('dev-pin-hub-cb')?.checked);
   try {
     const res = await fetch('/api/dev/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command, url, auto_restart }),
+      body: JSON.stringify({ command, url, auto_restart, pin_hub }),
     });
     const data = await res.json();
     if (data.error) {
@@ -2052,11 +2086,12 @@ async function startDevServerAction() {
   const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
   const url = (document.getElementById('dev-url-input')?.value || '').trim();
   const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
+  const pin_hub = Boolean(document.getElementById('dev-pin-hub-cb')?.checked);
   try {
     const res = await fetch('/api/dev/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command, url, auto_restart }),
+      body: JSON.stringify({ command, url, auto_restart, pin_hub }),
     });
     const data = await res.json();
     if (data.error) {

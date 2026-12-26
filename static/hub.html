@@ -83,6 +83,69 @@
       margin: 28px auto;
       padding: 0 20px 40px;
     }
+    .hub-tabs-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid #333;
+      padding-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .hub-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hub-tab {
+      background: #252526;
+      color: #b8b8b8;
+      border: 1px solid #383838;
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hub-tab:hover {
+      background: #2f2f32;
+      color: #fff;
+    }
+    .hub-tab.active {
+      background: #0e639c;
+      border-color: #1177bb;
+      color: #fff;
+    }
+    .hub-tab-count {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.28);
+    }
+    .tab-default-btn {
+      background: transparent;
+      color: #9e9e9e;
+      border: 1px solid #3a3a3a;
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .tab-default-btn:hover {
+      background: #2c2c2f;
+      color: #e0e0e0;
+    }
+    .tab-default-btn.is-default {
+      color: #7ee787;
+      border-color: rgba(35, 134, 54, 0.55);
+      background: rgba(35, 134, 54, 0.14);
+      cursor: default;
+    }
     .section-head {
       display: flex;
       align-items: center;
@@ -395,6 +458,10 @@
   </div>
 
   <div class="container">
+    <div class="hub-tabs-bar">
+      <div class="hub-tabs" id="hub-tabs"></div>
+      <button type="button" class="tab-default-btn" id="btn-set-default-tab" onclick="setCurrentTabAsDefault()"></button>
+    </div>
     <div class="section-head">
       <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
         <span id="summary-text">正在加载项目...</span>
@@ -475,9 +542,28 @@
         refreshBtn: '🔄 刷新',
         stopAllBtn: '⏹ 全部停止',
         langSwitch: 'EN',
+        tabProjects: '💻 项目',
+        tabApps: '🚀 应用',
+        setDefaultTab: '📌 设为默认首页',
+        isDefaultTab: '✓ 默认首页',
+        defaultTabSaved: (label) => `已将「${label}」设为默认首页`,
         summary: (total, running) => `共 ${total} 个项目 · ${running} 个运行中`,
+        appSummary: (total, running) => `共 ${total} 个应用 · ${running} 个运行中`,
         empty: '还没有注册任何项目，点击右上角「+ 添加项目」开始吧。',
         emptyRunning: '当前没有运行中的项目。',
+        emptyApps: '还没有固定到 Hub 的应用。在任意项目工作台的「🌐 常驻服务」面板中勾选「将应用放到 Hub」即可显示在这里。',
+        emptyAppsRunning: '当前没有运行中的应用。',
+        appStartBtn: '🚀 启动应用',
+        appOpenBtn: '↗ 打开应用',
+        appStopBtn: '⏹ 停止',
+        appStartedMsg: (n) => '已启动应用 ' + n,
+        appStoppedMsg: (n) => '已停止应用 ' + n,
+        appManagedByWorkbench: '由工作台托管（请在工作台停止）',
+        openCodeTitle: '打开代码工作台',
+        appUnpinTitle: '从应用页移除（不影响项目与本地文件）',
+        confirmUnpinApp: (n) => `确定将「${n}」从「应用」页移除吗？（不会删除项目和本地文件，若应用正在运行会先停止）`,
+        appUnpinnedMsg: (n) => `已从应用页移除 ${n}`,
+        confirmRemoveWithApp: (n) => `项目「${n}」已固定在「应用」页，移除项目会一并从应用页移除（并停止正在运行的工作台或应用），确定继续吗？（不会删除本地文件）`,
         onlyRunning: '只看运行中',
         themeEnabled: '项目配色',
         themeDotTitle: '切换项目配色与染色深度',
@@ -524,9 +610,28 @@
         refreshBtn: '🔄 Refresh',
         stopAllBtn: '⏹ Stop All',
         langSwitch: '中文',
+        tabProjects: '💻 Projects',
+        tabApps: '🚀 Apps',
+        setDefaultTab: '📌 Set as Default',
+        isDefaultTab: '✓ Default Tab',
+        defaultTabSaved: (label) => `Set "${label}" as default tab`,
         summary: (total, running) => `${total} projects · ${running} running`,
+        appSummary: (total, running) => `${total} apps · ${running} running`,
         empty: 'No registered projects yet. Click "+ Add Project" to get started.',
         emptyRunning: 'No running projects.',
+        emptyApps: 'No pinned apps yet. Open a project workbench -> "🌐 Dev Server" and check "Pin app to Hub".',
+        emptyAppsRunning: 'No running apps.',
+        appStartBtn: '🚀 Launch App',
+        appOpenBtn: '↗ Open App',
+        appStopBtn: '⏹ Stop',
+        appStartedMsg: (n) => 'Launched app ' + n,
+        appStoppedMsg: (n) => 'Stopped app ' + n,
+        appManagedByWorkbench: 'Managed by workbench (stop it in workbench)',
+        openCodeTitle: 'Open code workbench',
+        appUnpinTitle: 'Remove from Apps tab (keeps project & local files)',
+        confirmUnpinApp: (n) => `Remove "${n}" from Apps tab? (Project and local files are kept; running app will be stopped.)`,
+        appUnpinnedMsg: (n) => `Removed ${n} from Apps`,
+        confirmRemoveWithApp: (n) => `"${n}" is also pinned in the Apps tab. Removing this project will remove it from Apps as well (and stop any running workbench/app). Continue? (Local files are kept.)`,
         onlyRunning: 'Running only',
         themeEnabled: 'Project Colors',
         themeDotTitle: 'Change project color & tint depth',
@@ -574,8 +679,12 @@
     let projects = [];
     let onlyRunning = false;
     let themeEnabled = true;
+    let defaultTab = 'projects';
+    let activeTab = 'projects';
     let editingProject = null;
     let popoverProject = null;
+    let pollTimer = null;
+    let hubStopped = false;
 
     function t(key, ...args) {
       const val = I18N[lang][key];
@@ -615,8 +724,58 @@
       document.getElementById('input-desc').placeholder = t('phDesc');
       document.getElementById('lbl-only-running').textContent = t('onlyRunning');
       document.getElementById('lbl-theme-enabled').textContent = t('themeEnabled');
+      renderTabs();
       renderProjects();
       if (popoverProject) renderThemePopover();
+    }
+
+    function getPinnedApps() {
+      return projects.filter(p => (p.pin_hub && p.app_cmd) || p.app_managed_by_hub);
+    }
+
+    function renderTabs() {
+      const tabsEl = document.getElementById('hub-tabs');
+      const defBtn = document.getElementById('btn-set-default-tab');
+      if (!tabsEl || !defBtn) return;
+      const appCount = getPinnedApps().length;
+      const order = defaultTab === 'apps' ? ['apps', 'projects'] : ['projects', 'apps'];
+      tabsEl.innerHTML = order.map(id => {
+        const label = id === 'apps' ? t('tabApps') : t('tabProjects');
+        const count = id === 'apps' ? appCount : projects.length;
+        const active = activeTab === id ? ' active' : '';
+        return '<button type="button" class="hub-tab' + active + '" onclick="switchTab(\'' + id + '\')">' +
+          '<span>' + escapeHtml(label) + '</span>' +
+          '<span class="hub-tab-count">' + count + '</span>' +
+        '</button>';
+      }).join('');
+      const isDef = activeTab === defaultTab;
+      defBtn.className = 'tab-default-btn' + (isDef ? ' is-default' : '');
+      defBtn.textContent = isDef ? t('isDefaultTab') : t('setDefaultTab');
+      defBtn.disabled = isDef;
+    }
+
+    function switchTab(tab) {
+      if (tab !== 'projects' && tab !== 'apps') return;
+      activeTab = tab;
+      renderTabs();
+      renderProjects();
+    }
+
+    async function setCurrentTabAsDefault() {
+      if (activeTab === defaultTab) return;
+      defaultTab = activeTab;
+      renderTabs();
+      try {
+        await fetch('/api/hub/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ default_tab: defaultTab }),
+        });
+        const label = defaultTab === 'apps' ? t('tabApps') : t('tabProjects');
+        showToast(t('defaultTabSaved', label), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
     }
 
     function toggleOnlyRunning(checked) {
@@ -730,7 +889,72 @@
       applyText();
     }
 
+    function renderApps() {
+      const grid = document.getElementById('grid');
+      const apps = getPinnedApps();
+      const runningCount = apps.filter(p => p.app_running).length;
+      document.getElementById('summary-text').textContent = t('appSummary', apps.length, runningCount);
+      const visibleApps = onlyRunning ? apps.filter(p => p.app_running) : apps;
+      if (!visibleApps.length) {
+        const emptyText = apps.length ? t('emptyAppsRunning') : t('emptyApps');
+        grid.innerHTML = '<div class="empty" style="grid-column:1/-1;">' + escapeHtml(emptyText) + '</div>';
+        return;
+      }
+      grid.innerHTML = visibleApps.map(p => {
+        const dotCls = p.app_running ? 'running' : (p.exists ? '' : 'missing');
+        const safeName = escapeHtml(p.name);
+        const safeAppUrl = escapeHtml(p.app_url || '');
+        const descHtml = p.description
+          ? '<div class="card-desc" title="' + escapeHtml(p.description) + '">' + escapeHtml(p.description) + '</div>'
+          : '';
+        const urlBadge = p.app_url
+          ? '<span class="port-badge">' + escapeHtml(p.app_url.replace(/^https?:\/\//, '')) + '</span>'
+          : '';
+        const wbNote = (p.app_running && !p.app_managed_by_hub)
+          ? '<span class="warn-pill" style="color:#9cdcfe;">' + escapeHtml(t('appManagedByWorkbench')) + '</span>'
+          : '';
+        const missingHtml = !p.exists ? '<span class="warn-pill">' + escapeHtml(t('pathMissing')) + '</span>' : '';
+        const toggleBtn = p.app_running
+          ? '<button class="secondary" onclick="stopApp(\'' + safeName + '\')" ' + (p.app_managed_by_hub ? '' : 'disabled title="' + escapeHtml(t('appManagedByWorkbench')) + '"') + '>' + escapeHtml(t('appStopBtn')) + '</button>'
+          : '<button onclick="startApp(\'' + safeName + '\', this)" ' + (p.exists ? '' : 'disabled') + '>' + escapeHtml(t('appStartBtn')) + '</button>';
+        const openBtn = '<button class="' + (p.app_running && p.app_url ? 'success' : 'secondary') + '" onclick="window.open(\'' + safeAppUrl + '\', \'_blank\', \'noopener\')" ' + (p.app_running && p.app_url ? '' : 'disabled') + '>' + escapeHtml(t('appOpenBtn')) + '</button>';
+        let cardCls = 'card ' + (p.app_running ? 'running' : (p.exists ? '' : 'missing'));
+        let cardStyle = '';
+        if (themeEnabled && window.SideCoderThemes) {
+          const th = window.SideCoderThemes.resolveTheme(p.theme, p.name);
+          const dp = window.SideCoderThemes.resolveDepth(p.depth);
+          cardCls += ' themed';
+          cardStyle = ' style="--card-accent:' + th.accent + ';--card-tint:rgba(' + th.rgb + ',' + dp.cardBgAlpha + ');--card-border:rgba(' + th.rgb + ',' + dp.cardBorderAlpha + ');"';
+        }
+        return (
+          '<div class="' + cardCls + '"' + cardStyle + '>' +
+            '<div class="card-top">' +
+              '<div class="card-title">' +
+                '<span class="dot ' + dotCls + '"></span>' +
+                '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
+              '</div>' +
+              '<div class="card-top-right">' + urlBadge + '</div>' +
+            '</div>' +
+            descHtml +
+            '<div class="card-meta">' + wbNote + missingHtml + '</div>' +
+            '<div class="card-actions">' +
+              toggleBtn +
+              openBtn +
+              '<span class="spacer"></span>' +
+              '<button class="secondary" style="padding:5px 8px; font-size:12px; font-family:Consolas,monospace;" title="' + escapeHtml(t('openCodeTitle')) + '" onclick="openProjectCode(\'' + safeName + '\')">&lt;/&gt;</button>' +
+              '<button class="secondary" style="padding:5px 8px; font-size:12px;" title="' + escapeHtml(t('appUnpinTitle')) + '" onclick="unpinApp(\'' + safeName + '\')">' + escapeHtml(t('removeBtn')) + '</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join('');
+    }
+
     function renderProjects() {
+      renderTabs();
+      if (activeTab === 'apps') {
+        renderApps();
+        return;
+      }
       const grid = document.getElementById('grid');
       const runningCount = projects.filter(p => p.running).length;
       document.getElementById('summary-text').textContent = t('summary', projects.length, runningCount);
@@ -795,13 +1019,14 @@
     }
 
     async function refreshProjects() {
+      if (hubStopped) return;
       try {
         const res = await fetch('/api/hub/projects');
         const data = await res.json();
         projects = data.projects || [];
         renderProjects();
       } catch (e) {
-        showToast(e.message, 'error');
+        if (!hubStopped) showToast(e.message, 'error');
       }
     }
 
@@ -841,6 +1066,84 @@
       await refreshProjects();
     }
 
+    async function startApp(name, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = t('starting'); }
+      try {
+        const res = await fetch('/api/hub/apps/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+        } else {
+          showToast(t('appStartedMsg', name), 'success');
+        }
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function stopApp(name) {
+      try {
+        const res = await fetch('/api/hub/apps/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('appStoppedMsg', name), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function unpinApp(name) {
+      if (!confirm(t('confirmUnpinApp', name))) return;
+      try {
+        const res = await fetch('/api/hub/apps/unpin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('appUnpinnedMsg', name), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
+    async function openProjectCode(name) {
+      const proj = projects.find(p => p.name === name);
+      if (proj && proj.running && proj.url) {
+        window.open(proj.url, '_blank', 'noopener');
+        return;
+      }
+      try {
+        const res = await fetch('/api/hub/projects/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+        } else {
+          showToast(t('startedMsg', name), 'success');
+          if (data.url) window.open(data.url, '_blank', 'noopener');
+        }
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+      await refreshProjects();
+    }
+
     async function stopAllProjects() {
       if (!confirm(t('confirmStopAll'))) return;
       try {
@@ -859,7 +1162,10 @@
     }
 
     async function removeProject(name) {
-      if (!confirm(t('confirmRemove', name))) return;
+      const proj = projects.find(p => p.name === name);
+      const hasPinnedApp = Boolean(proj && proj.pin_hub && proj.app_cmd);
+      const confirmMsg = hasPinnedApp ? t('confirmRemoveWithApp', name) : t('confirmRemove', name);
+      if (!confirm(confirmMsg)) return;
       try {
         const res = await fetch('/api/hub/projects/remove', {
           method: 'POST',
@@ -1001,10 +1307,15 @@
 
     async function shutdownHub() {
       if (!confirm(t('confirmStopHub'))) return;
+      hubStopped = true;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
       try {
         await fetch('/api/shutdown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        showToast(t('hubStopped'), 'info');
       } catch (e) {}
+      showToast(t('hubStopped'), 'info');
     }
 
     async function init() {
@@ -1021,10 +1332,14 @@
         themeEnabled = meta.theme_enabled !== false;
         const cb = document.getElementById('cb-theme-enabled');
         if (cb) cb.checked = themeEnabled;
+        if (meta.default_tab === 'apps' || meta.default_tab === 'projects') {
+          defaultTab = meta.default_tab;
+          activeTab = defaultTab;
+        }
       } catch (e) {}
       await refreshProjects();
-      setInterval(() => {
-        if (!document.hidden) refreshProjects();
+      pollTimer = setInterval(() => {
+        if (!document.hidden && !hubStopped) refreshProjects();
       }, 5000);
     }
 

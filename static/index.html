@@ -185,23 +185,24 @@
     <div class="modal-body">
       <div class="dev-form-row">
         <label data-i18n="devCmdLabel">启动命令</label>
-        <input type="text" id="dev-cmd-input" class="git-input" data-i18n-placeholder="devCmdPlaceholder" placeholder="例如：python -m bookocr.web 或 npm run dev" />
+        <input type="text" id="dev-cmd-input" class="git-input" data-i18n-placeholder="devCmdPlaceholder" placeholder="例如：python -m bookocr.web 或 npm run dev" oninput="syncDevPinHubState()" />
       </div>
       <div class="dev-form-row">
         <label data-i18n="devUrlLabel">访问地址</label>
-        <input type="text" id="dev-url-input" class="git-input" data-i18n-placeholder="devUrlPlaceholder" placeholder="例如：http://127.0.0.1:8000" />
+        <input type="text" id="dev-url-input" class="git-input" data-i18n-placeholder="devUrlPlaceholder" placeholder="例如：http://127.0.0.1:8000" oninput="syncDevPinHubState()" />
       </div>
       <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:10px 0 12px;">
-        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
-          <input type="checkbox" id="dev-auto-restart-cb" onchange="saveDevConfig(true)" />
-          <span data-i18n="devAutoRestart">应用补丁 / 保存代码后自动重启（仅在运行中触发）</span>
-        </label>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button id="dev-start-btn" data-i18n="devBtnStart" onclick="startDevServerAction()">▶ 启动</button>
-          <button class="secondary" id="dev-restart-btn" data-i18n="devBtnRestart" onclick="restartDevServerAction()">🔄 重启</button>
-          <button class="danger" id="dev-stop-btn" data-i18n="devBtnStop" onclick="stopDevServerAction()">⏹ 停止</button>
-          <button class="secondary" id="dev-open-btn" data-i18n="devBtnOpen" onclick="openDevUrl()">↗ 新标签页打开</button>
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
+            <input type="checkbox" id="dev-auto-restart-cb" onchange="saveDevConfig(true)" />
+            <span data-i18n="devAutoRestart">应用补丁 / 保存代码后自动重启（仅在运行中触发）</span>
+          </label>
+          <label id="dev-pin-hub-label" style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
+            <input type="checkbox" id="dev-pin-hub-cb" onchange="saveDevConfig(true)" />
+            <span data-i18n="devPinHub">将应用放到 Hub（可在 Hub「应用」页直接启动）</span>
+          </label>
         </div>
+        <button class="secondary" id="dev-save-btn" data-i18n="devBtnSaveCfg" onclick="saveDevConfig(false)">保存配置</button>
       </div>
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
         <span class="muted" id="dev-log-meta" data-i18n="devLogLabel">实时日志</span>
@@ -212,8 +213,13 @@
       </div>
       <pre id="dev-log-box" class="dev-log-box"></pre>
     </div>
-    <div class="modal-foot">
-      <button class="secondary" data-i18n="devBtnSaveCfg" onclick="saveDevConfig(false)">保存配置</button>
+    <div class="modal-foot" style="justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button id="dev-start-btn" data-i18n="devBtnStart" onclick="startDevServerAction()">▶ 启动</button>
+        <button class="secondary" id="dev-restart-btn" data-i18n="devBtnRestart" onclick="restartDevServerAction()">🔄 重启</button>
+        <button class="danger" id="dev-stop-btn" data-i18n="devBtnStop" onclick="stopDevServerAction()">⏹ 停止</button>
+        <button class="secondary" id="dev-open-btn" data-i18n="devBtnOpen" onclick="openDevUrl()">↗ 新标签页打开</button>
+      </div>
       <button class="secondary" data-i18n="btnClose" onclick="closeModal('dev-modal')">关闭</button>
     </div>
   </div>

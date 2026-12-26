@@ -112,7 +112,7 @@ def save_registry(registry: dict):
 
 
 def load_hub_settings() -> dict:
-    defaults = {"theme_enabled": True}
+    defaults = {"theme_enabled": True, "default_tab": "projects"}
     if not HUB_SETTINGS_PATH.exists():
         return defaults
     try:
@@ -1667,25 +1667,38 @@ def get_dev_server_status() -> dict:
                 exit_code = rc
         log_lines = list(_DEV_STATE["logs"])
         started_at = _DEV_STATE["started_at"]
+    cmd_val = str(cfg.get("dev_server_cmd", "")).strip()
     return {
         "running": running,
         "pid": pid,
         "exit_code": exit_code,
         "started_at": started_at,
-        "command": str(cfg.get("dev_server_cmd", "")),
+        "command": cmd_val,
         "url": str(cfg.get("dev_server_url", "")),
         "auto_restart": bool(cfg.get("dev_server_auto_restart", False)),
+        "pin_hub": bool(cfg.get("dev_server_pin_hub", False)) and bool(cmd_val),
         "logs": "\n".join(log_lines),
         "log_lines": len(log_lines),
     }
 
 
-def save_dev_server_config(command: str, url: str, auto_restart: bool) -> dict:
-    save_project_config({
-        "dev_server_cmd": command.strip(),
+def save_dev_server_config(
+    command: str,
+    url: str,
+    auto_restart: bool,
+    pin_hub: bool | None = None,
+) -> dict:
+    clean_cmd = command.strip()
+    updates = {
+        "dev_server_cmd": clean_cmd,
         "dev_server_url": url.strip(),
         "dev_server_auto_restart": bool(auto_restart),
-    })
+    }
+    if not clean_cmd:
+        updates["dev_server_pin_hub"] = False
+    elif pin_hub is not None:
+        updates["dev_server_pin_hub"] = bool(pin_hub)
+    save_project_config(updates)
     return get_dev_server_status()
 
 
@@ -1705,6 +1718,7 @@ def start_dev_server(
     command: str | None = None,
     url: str | None = None,
     auto_restart: bool | None = None,
+    pin_hub: bool | None = None,
 ) -> dict:
     cfg = load_project_config()
     updates: dict = {}
@@ -1714,6 +1728,8 @@ def start_dev_server(
         updates["dev_server_url"] = url.strip()
     if auto_restart is not None:
         updates["dev_server_auto_restart"] = bool(auto_restart)
+    if pin_hub is not None:
+        updates["dev_server_pin_hub"] = bool(pin_hub)
     if updates:
         cfg = save_project_config(updates)
 
@@ -1975,6 +1991,7 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 "dev_server_cmd": dev_status["command"],
                 "dev_server_url": dev_status["url"],
                 "dev_server_auto_restart": dev_status["auto_restart"],
+                "dev_server_pin_hub": dev_status["pin_hub"],
                 "dev_server_running": dev_status["running"],
             })
             return
@@ -2144,6 +2161,7 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                     str(payload.get("command", "")),
                     str(payload.get("url", "")),
                     bool(payload.get("auto_restart", False)),
+                    bool(payload.get("pin_hub", False)) if "pin_hub" in payload else None,
                 )
                 self._send_json(res)
                 return
@@ -2153,6 +2171,7 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                     payload.get("command") if "command" in payload else None,
                     payload.get("url") if "url" in payload else None,
                     payload.get("auto_restart") if "auto_restart" in payload else None,
+                    bool(payload.get("pin_hub", False)) if "pin_hub" in payload else None,
                 )
                 self._send_json(res)
                 return
@@ -2239,6 +2258,111 @@ def launch_hub_in_background(port: int, host: str = "127.0.0.1") -> bool:
     return False
 
 
+_HUB_APPS_LOCK = threading.Lock()
+_HUB_APPS: dict[str, dict] = {}
+
+
+def _is_hub_app_running(name: str) -> bool:
+    with _HUB_APPS_LOCK:
+        entry = _HUB_APPS.get(name)
+        if not entry:
+            return False
+        proc = entry.get("proc")
+        if proc is not None and proc.poll() is None:
+            return True
+        _HUB_APPS.pop(name, None)
+        return False
+
+
+def hub_start_app(name: str) -> dict:
+    alias = str(name or "").strip()
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    info = registry[alias]
+    root_dir = resolve_registry_root(str(info.get("root", "")))
+    if not root_dir or not root_dir.is_dir():
+        raise ValueError(f"Project directory does not exist: {root_dir or info.get('root', '')}")
+    cfg = load_project_config(root_dir)
+    cmd = str(cfg.get("dev_server_cmd", "") or "").strip()
+    url = str(cfg.get("dev_server_url", "") or "").strip()
+    if not cmd:
+        raise ValueError(f"No dev server command configured for '{alias}'.")
+    for pat in DANGEROUS_CMD_PATTERNS:
+        if re.search(pat, cmd, flags=re.IGNORECASE):
+            raise ValueError(f"Security block: dangerous command pattern rejected -> {cmd}")
+
+    if _is_hub_app_running(alias):
+        return {"ok": True, "name": alias, "url": url, "already_running": True}
+
+    probed = _probe_project_entry(alias, info)
+    if probed.get("dev_running"):
+        return {"ok": True, "name": alias, "url": probed.get("dev_url") or url, "already_running": True}
+
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    kwargs: dict = {
+        "cwd": str(root_dir),
+        "shell": True,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(cmd, **kwargs)
+    with _HUB_APPS_LOCK:
+        _HUB_APPS[alias] = {"proc": proc, "cmd": cmd, "url": url}
+    time.sleep(0.25)
+    if proc.poll() is not None:
+        with _HUB_APPS_LOCK:
+            _HUB_APPS.pop(alias, None)
+        raise RuntimeError(f"App '{alias}' exited immediately (code {proc.returncode}). Open workbench to check logs.")
+    return {"ok": True, "name": alias, "url": url, "already_running": False}
+
+
+def hub_stop_app(name: str) -> dict:
+    alias = str(name or "").strip()
+    proc = None
+    with _HUB_APPS_LOCK:
+        entry = _HUB_APPS.pop(alias, None)
+        if entry:
+            proc = entry.get("proc")
+    if proc is not None:
+        _kill_proc_tree(proc)
+        return {"ok": True, "name": alias, "stopped": True}
+    return {"ok": True, "name": alias, "stopped": False}
+
+
+def hub_stop_all_apps() -> list[str]:
+    with _HUB_APPS_LOCK:
+        items = list(_HUB_APPS.items())
+        _HUB_APPS.clear()
+    stopped = []
+    for name, entry in items:
+        proc = entry.get("proc")
+        if proc is not None and proc.poll() is None:
+            _kill_proc_tree(proc)
+            stopped.append(name)
+    return stopped
+
+
+def hub_unpin_app(name: str) -> dict:
+    alias = str(name or "").strip()
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    hub_stop_app(alias)
+    info = registry[alias]
+    root_dir = resolve_registry_root(str(info.get("root", "")))
+    if root_dir and root_dir.is_dir():
+        save_project_config({"dev_server_pin_hub": False}, root_dir)
+    return {"ok": True, "name": alias}
+
+
 def _probe_project_entry(name: str, info: dict) -> dict:
     root_str = str(info.get("root", "")).strip()
     port = int(info.get("port", 0) or 0)
@@ -2247,6 +2371,10 @@ def _probe_project_entry(name: str, info: dict) -> dict:
     running = False
     dev_running = False
     dev_url = ""
+    cfg = load_project_config(root_path) if (exists and root_path is not None) else {}
+    pin_hub = bool(cfg.get("dev_server_pin_hub", False))
+    app_cmd = str(cfg.get("dev_server_cmd", "") or "").strip()
+    app_url = str(cfg.get("dev_server_url", "") or "").strip()
     if port and exists and root_path is not None:
         try:
             with urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=0.35) as resp:
@@ -2257,6 +2385,8 @@ def _probe_project_entry(name: str, info: dict) -> dict:
                     dev_url = str(data.get("dev_server_url", "") or "")
         except Exception:
             running = False
+    hub_app_running = _is_hub_app_running(name)
+    app_running = hub_app_running or dev_running
     depth = str(info.get("depth", "light") or "light").strip()
     if depth not in VALID_THEME_DEPTHS:
         depth = "light"
@@ -2272,6 +2402,11 @@ def _probe_project_entry(name: str, info: dict) -> dict:
         "running": running,
         "dev_running": dev_running,
         "dev_url": dev_url,
+        "pin_hub": pin_hub,
+        "app_cmd": app_cmd,
+        "app_url": dev_url or app_url,
+        "app_running": app_running,
+        "app_managed_by_hub": hub_app_running,
     }
 
 
@@ -2551,7 +2686,8 @@ def hub_stop_all_projects() -> dict:
             root_dir = Path(p["root"]).resolve() if p["exists"] else None
             if stop_running_project(p["port"], root_dir):
                 stopped.append(p["name"])
-    return {"ok": True, "stopped": stopped}
+    stopped_apps = hub_stop_all_apps()
+    return {"ok": True, "stopped": stopped, "stopped_apps": stopped_apps}
 
 
 class HubHandler(BaseHTTPRequestHandler):
@@ -2616,12 +2752,16 @@ class HubHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/hub/meta":
             settings = load_hub_settings()
+            default_tab = str(settings.get("default_tab", "projects") or "projects")
+            if default_tab not in ("projects", "apps"):
+                default_tab = "projects"
             self._send_json({
                 "mode": "hub",
                 "version": VERSION,
                 "port": self.server.server_port,
                 "registry_path": str(REGISTRY_PATH),
                 "theme_enabled": bool(settings.get("theme_enabled", True)),
+                "default_tab": default_tab,
             })
             return
         if parsed.path == "/api/hub/projects":
@@ -2666,6 +2806,10 @@ class HubHandler(BaseHTTPRequestHandler):
                 updates = {}
                 if "theme_enabled" in payload:
                     updates["theme_enabled"] = bool(payload.get("theme_enabled", True))
+                if "default_tab" in payload:
+                    tab = str(payload.get("default_tab", "projects") or "projects")
+                    if tab in ("projects", "apps"):
+                        updates["default_tab"] = tab
                 settings = save_hub_settings(updates)
                 self._send_json({"ok": True, **settings})
                 return
@@ -2679,6 +2823,18 @@ class HubHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/hub/projects/stop":
                 res = hub_stop_project(payload.get("name", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/apps/start":
+                res = hub_start_app(payload.get("name", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/apps/stop":
+                res = hub_stop_app(payload.get("name", ""))
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/apps/unpin":
+                res = hub_unpin_app(payload.get("name", ""))
                 self._send_json(res)
                 return
             if parsed.path == "/api/hub/projects/stop-all":
@@ -2697,13 +2853,20 @@ class HubHandler(BaseHTTPRequestHandler):
                         hub_stop_project(name)
                     except Exception:
                         pass
+                    try:
+                        hub_stop_app(name)
+                    except Exception:
+                        pass
                 registry.pop(name, None)
                 save_registry(registry)
                 self._send_json({"ok": True, "removed": name})
                 return
             if parsed.path == "/api/shutdown":
                 self._send_json({"ok": True, "message": "Side Coder Hub is stopping..."})
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                def _stop_hub():
+                    hub_stop_all_apps()
+                    self.server.shutdown()
+                threading.Thread(target=_stop_hub, daemon=True).start()
                 return
             self.send_error(404)
         except Exception as e:
@@ -2765,6 +2928,8 @@ def main():
             server.serve_forever()
         except KeyboardInterrupt:
             print("\nSide Coder Hub stopped.")
+        finally:
+            hub_stop_all_apps()
         return
 
     registry = load_registry()
