@@ -106,6 +106,7 @@ async function init() {
   }
   applyProjectTheme();
   applyI18n();
+  initAsideResizer();
   loadReadingModeFiles();
   updateAutoTestBtn();
   updateDevBtn({
@@ -116,6 +117,62 @@ async function init() {
   renderProtocolBox();
   await refreshFiles();
   startClipboardWatcher();
+}
+
+function initAsideResizer() {
+  const aside = document.querySelector('aside');
+  const resizer = document.getElementById('aside-resizer');
+  if (!aside || !resizer) return;
+  const STORAGE_KEY = 'code_desk_aside_width';
+  const DEFAULT_W = 280;
+  const MIN_W = 180;
+  const getMaxW = () => Math.max(DEFAULT_W, window.innerWidth - 220);
+  const clamp = (w) => Math.min(Math.max(w, MIN_W), getMaxW());
+
+  try {
+    const saved = parseInt(localStorage.getItem(STORAGE_KEY) || '', 10);
+    if (!Number.isNaN(saved) && saved >= MIN_W) {
+      aside.style.width = clamp(saved) + 'px';
+    }
+  } catch (e) {}
+
+  let dragging = false;
+  resizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    dragging = true;
+    resizer.classList.add('dragging');
+    document.body.classList.add('resizing');
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const w = clamp(e.clientX);
+    aside.style.width = w + 'px';
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    try {
+      localStorage.setItem(STORAGE_KEY, String(parseInt(aside.style.width, 10) || DEFAULT_W));
+    } catch (e) {}
+  });
+
+  resizer.addEventListener('dblclick', () => {
+    aside.style.width = DEFAULT_W + 'px';
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (e) {}
+  });
+
+  window.addEventListener('resize', () => {
+    const cur = parseInt(aside.style.width, 10);
+    if (!Number.isNaN(cur)) {
+      aside.style.width = clamp(cur) + 'px';
+    }
+  });
 }
 
 function getViewModeStorageKey() {
@@ -518,15 +575,33 @@ async function deleteEntry(targetPath, isDir) {
   await refreshFiles();
 }
 
+const TREE_ICONS = {
+  folder: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  folderOpen: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v1H2z"/><path d="M2 10h20l-2 9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>',
+  code: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="10 13 8 15 10 17"/><polyline points="14 13 16 15 14 17"/></svg>',
+  web: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18"/><path d="M12 3a13.5 13.5 0 0 0 0 18"/></svg>',
+  style: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+  config: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  doc: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+  file: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+  addFile: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
+  addDir: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>',
+  edit: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  trash: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+  readMode: '<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+  codeMode: '<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+  link: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  user: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+};
+
 function getFileIcon(filename) {
   const lower = filename.toLowerCase();
-  if (lower.endsWith('.py')) return '🐍';
-  if (lower.endsWith('.html') || lower.endsWith('.htm')) return '🌐';
-  if (lower.endsWith('.css')) return '🎨';
-  if (lower.endsWith('.js') || lower.endsWith('.ts')) return '📜';
-  if (lower.endsWith('.json') || lower.endsWith('.yaml') || lower.endsWith('.yml') || lower.endsWith('.toml')) return '⚙️';
-  if (lower.endsWith('.md') || lower.endsWith('.txt')) return '📝';
-  return '📄';
+  if (lower.endsWith('.py') || lower.endsWith('.js') || lower.endsWith('.ts') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return TREE_ICONS.code;
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return TREE_ICONS.web;
+  if (lower.endsWith('.css')) return TREE_ICONS.style;
+  if (lower.endsWith('.json') || lower.endsWith('.yaml') || lower.endsWith('.yml') || lower.endsWith('.toml')) return TREE_ICONS.config;
+  if (lower.endsWith('.md') || lower.endsWith('.txt')) return TREE_ICONS.doc;
+  return TREE_ICONS.file;
 }
 
 function buildFileTree(files, dirs) {
@@ -572,7 +647,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
 
     const icon = document.createElement('span');
     icon.className = 'tree-icon';
-    icon.textContent = isCollapsed ? '📁' : '📂';
+    icon.innerHTML = isCollapsed ? TREE_ICONS.folder : TREE_ICONS.folderOpen;
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'folder-name';
@@ -584,25 +659,25 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     const addFileBtn = document.createElement('button');
     addFileBtn.className = 'icon-btn';
     addFileBtn.title = t('tipNewFileIn', { dir: dirPath });
-    addFileBtn.textContent = '+📄';
+    addFileBtn.innerHTML = TREE_ICONS.addFile;
     addFileBtn.onclick = (e) => { e.stopPropagation(); createEntry('file', dirPath); };
 
     const addDirBtn = document.createElement('button');
     addDirBtn.className = 'icon-btn';
     addDirBtn.title = t('tipNewDirIn', { dir: dirPath });
-    addDirBtn.textContent = '+📁';
+    addDirBtn.innerHTML = TREE_ICONS.addDir;
     addDirBtn.onclick = (e) => { e.stopPropagation(); createEntry('dir', dirPath); };
 
     const renDirBtn = document.createElement('button');
     renDirBtn.className = 'icon-btn';
     renDirBtn.title = t('tipRename', { path: dirPath });
-    renDirBtn.textContent = '✏️';
+    renDirBtn.innerHTML = TREE_ICONS.edit;
     renDirBtn.onclick = (e) => { e.stopPropagation(); renameEntry(dirPath, true); };
 
     const delDirBtn = document.createElement('button');
     delDirBtn.className = 'icon-btn del-btn';
     delDirBtn.title = t('tipDelete', { path: dirPath });
-    delDirBtn.textContent = '🗑️';
+    delDirBtn.innerHTML = TREE_ICONS.trash;
     delDirBtn.onclick = (e) => { e.stopPropagation(); deleteEntry(dirPath, true); };
 
     actions.appendChild(addFileBtn);
@@ -640,7 +715,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
 
     const icon = document.createElement('span');
     icon.className = 'tree-icon';
-    icon.textContent = getFileIcon(item.name);
+    icon.innerHTML = getFileIcon(item.name);
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'file-name';
@@ -652,13 +727,13 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     const renBtn = document.createElement('button');
     renBtn.className = 'icon-btn';
     renBtn.title = t('tipRename', { path: item.path });
-    renBtn.textContent = '✏️';
+    renBtn.innerHTML = TREE_ICONS.edit;
     renBtn.onclick = (e) => { e.stopPropagation(); renameEntry(item.path, false); };
 
     const delBtn = document.createElement('button');
     delBtn.className = 'icon-btn del-btn';
     delBtn.title = t('tipDelete', { path: item.path });
-    delBtn.textContent = '🗑️';
+    delBtn.innerHTML = TREE_ICONS.trash;
     delBtn.onclick = (e) => { e.stopPropagation(); deleteEntry(item.path, false); };
 
     actions.appendChild(renBtn);
@@ -766,7 +841,7 @@ async function renderCodeView() {
     const canReadMode = !data.error && isReadableTextFile(f);
     const isReading = canReadMode && readingModeFiles.has(f);
     const readBtnHtml = canReadMode
-      ? `<button class="secondary btn-toggle-read" data-file="${escapeHtml(f)}" title="${escapeHtml(isReading ? t('tipToggleCode') : t('tipToggleReading'))}">${escapeHtml(isReading ? t('btnCodeMode') : t('btnReadingMode'))}</button>`
+      ? `<button class="secondary btn-toggle-read" data-file="${escapeHtml(f)}" title="${escapeHtml(isReading ? t('tipToggleCode') : t('tipToggleReading'))}">${isReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(isReading ? t('btnCodeMode') : t('btnReadingMode'))}</span></button>`
       : '';
     const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
     const isEditing = !data.error && editingFiles.has(f);
@@ -841,7 +916,7 @@ function bindInlineEditEvents(view) {
       else readingModeFiles.delete(f);
       saveReadingModeFiles();
       block.classList.toggle('reading-mode', nowReading);
-      btn.textContent = nowReading ? t('btnCodeMode') : t('btnReadingMode');
+      btn.innerHTML = `${nowReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(nowReading ? t('btnCodeMode') : t('btnReadingMode'))}</span>`;
       btn.title = nowReading ? t('tipToggleCode') : t('tipToggleReading');
     };
   });
@@ -1308,10 +1383,12 @@ function showToast(message, type = 'info', action = null, extra = null) {
   });
 }
 
+const MSG_BELL_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+
 function updateMsgBadge() {
   const btn = document.getElementById('msg-btn');
   if (!btn) return;
-  btn.textContent = messageHistory.length ? `🔔 ${messageHistory.length}` : '🔔';
+  btn.innerHTML = messageHistory.length ? `${MSG_BELL_SVG}<span>${messageHistory.length}</span>` : MSG_BELL_SVG;
 }
 
 function openMsgModal() {
@@ -1385,42 +1462,128 @@ async function openGitModal() {
       : `<span class="muted">${escapeHtml(t('gitNoRemote'))}</span>`;
     const remoteBtnLabel = data.has_remote ? t('gitBtnEditRemote') : t('gitBtnBindRemote');
     const detailParts = [];
-    if (data.remote_url) detailParts.push('🔗 ' + escapeHtml(data.remote_url));
+    if (data.remote_url) detailParts.push('<span style="display:inline-flex; align-items:center; gap:4px;">' + TREE_ICONS.link + '<span>' + escapeHtml(data.remote_url) + '</span></span>');
     const author = [data.user_name, data.user_email ? '<' + data.user_email + '>' : ''].filter(Boolean).join(' ');
-    if (author) detailParts.push('👤 ' + escapeHtml(author));
+    if (author) detailParts.push('<span style="display:inline-flex; align-items:center; gap:4px;">' + TREE_ICONS.user + '<span>' + escapeHtml(author) + '</span></span>');
     const detailRow = detailParts.length
-      ? '<div class="muted" style="width:100%; font-family:Consolas,monospace; font-size:12px; word-break:break-all; margin-top:2px;">' + detailParts.join(' &nbsp;·&nbsp; ') + '</div>'
+      ? '<div class="muted" style="width:100%; font-family:Consolas,monospace; font-size:12px; word-break:break-all; margin-top:2px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' + detailParts.join('') + '</div>'
       : '';
     metaEl.innerHTML =
       '<span class="git-branch">⎇ ' + escapeHtml(data.branch) + '</span>' +
       remoteTag +
-      '<button class="secondary" style="padding:2px 8px; font-size:12px; margin-left:auto;" onclick="configureGitRemote()">' + escapeHtml(remoteBtnLabel) + '</button>' +
+      '<button class="secondary" style="padding:2px 8px; font-size:12px; margin-left:auto; display:inline-flex; align-items:center; gap:4px;" onclick="configureGitRemote()">' + TREE_ICONS.link + '<span>' + escapeHtml(remoteBtnLabel) + '</span></button>' +
       detailRow;
 
+    const guardBars = [];
+    if (!data.user_name || !data.user_email) {
+      guardBars.push(
+        `<div class="git-guard-bar">` +
+        `<span>${escapeHtml(t('gitGuardNoIdentity'))}</span>` +
+        `<button class="secondary" onclick="configureGitIdentity()">${escapeHtml(t('gitGuardSetIdentityBtn'))}</button>` +
+        `</div>`
+      );
+    }
+    const missingRules = data.missing_gitignore || [];
+    if (!data.has_gitignore || missingRules.length > 0) {
+      const msg = !data.has_gitignore
+        ? t('gitGuardNoGitignore')
+        : t('gitGuardMissingIgnore', { rules: missingRules.join(', ') });
+      const btnText = !data.has_gitignore ? t('gitGuardCreateIgnoreBtn') : t('gitGuardFixIgnoreBtn');
+      guardBars.push(
+        `<div class="git-guard-bar">` +
+        `<span>${escapeHtml(msg)}</span>` +
+        `<button class="secondary" onclick="fixGitIgnore()">${escapeHtml(btnText)}</button>` +
+        `</div>`
+      );
+    }
+
     const items = data.items || [];
+    const flaggedCount = items.filter(it => it.is_sensitive || it.is_large).length;
+    if (flaggedCount > 0) {
+      guardBars.push(
+        `<div class="git-guard-bar warn">` +
+        `<span>${escapeHtml(t('gitGuardRiskFiles', { count: flaggedCount }))}</span>` +
+        `</div>`
+      );
+    }
+
+    const guardHtml = guardBars.join('');
     if (items.length) {
-      boxEl.innerHTML = items.map(it => {
+      const rowsHtml = items.map(it => {
         const displayPath = it.old_path ? `${it.old_path} → ${it.path}` : it.path;
+        const isRisk = Boolean(it.is_sensitive || it.is_large);
+        const badges = [];
+        if (it.is_sensitive) {
+          badges.push(`<span class="git-badge-danger">${escapeHtml(t('gitTagSensitive'))}</span>`);
+        }
+        if (it.is_large) {
+          badges.push(`<span class="git-badge-warn">${escapeHtml(t('gitTagLarge', { size: it.size_label || '>10MB' }))}</span>`);
+        }
         return `
         <label class="git-file-row">
-          <input type="checkbox" class="git-file-cb" value="${escapeHtml(it.path)}" data-old-path="${escapeHtml(it.old_path || '')}" checked />
+          <input type="checkbox" class="git-file-cb" value="${escapeHtml(it.path)}" data-old-path="${escapeHtml(it.old_path || '')}" ${isRisk ? '' : 'checked'} />
           <span style="color:#58a6ff; min-width:22px; font-weight:600;">${escapeHtml(it.status)}</span>
-          <span>${escapeHtml(displayPath)}</span>
+          <span style="flex:1; min-width:0;">${escapeHtml(displayPath)}</span>
+          ${badges.join('')}
         </label>
       `;
       }).join('');
+      boxEl.innerHTML = guardHtml + rowsHtml;
       inputEl.disabled = false;
       commitBtn.disabled = false;
       pushBtn.disabled = !data.has_remote;
       inputEl.focus();
     } else {
-      boxEl.textContent = t('gitCleanTree');
+      boxEl.innerHTML = guardHtml + `<div class="muted">${escapeHtml(t('gitCleanTree'))}</div>`;
       inputEl.disabled = true;
       commitBtn.disabled = true;
       pushBtn.disabled = !data.has_remote;
     }
   } catch (e) {
     metaEl.textContent = t('reqErr', { err: e.message });
+  }
+}
+
+async function fixGitIgnore() {
+  try {
+    const res = await fetch('/api/git/gitignore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('gitErrToast', { err: data.error }), 'error');
+      return;
+    }
+    showToast(data.created ? t('gitIgnoreCreated') : t('gitIgnoreUpdated'), 'success');
+    await refreshFiles();
+    await openGitModal();
+  } catch (e) {
+    showToast(t('gitErrToast', { err: e.message }), 'error');
+  }
+}
+
+async function configureGitIdentity() {
+  const name = prompt(t('gitIdentityNamePrompt'), '');
+  if (name === null || !name.trim()) return;
+  const email = prompt(t('gitIdentityEmailPrompt'), '');
+  if (email === null || !email.trim()) return;
+  try {
+    const res = await fetch('/api/git/identity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim(), email: email.trim() }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      showToast(t('gitErrToast', { err: data.error }), 'error');
+      return;
+    }
+    showToast(t('gitIdentitySaved', { name: data.user_name }), 'success');
+    await openGitModal();
+  } catch (e) {
+    showToast(t('gitErrToast', { err: e.message }), 'error');
   }
 }
 
@@ -2209,12 +2372,38 @@ async function triggerAutoRestartIfEnabled() {
   }
 }
 
+async function exportProjectZip() {
+  showLoading(t('loadingExport'));
+  try {
+    const res = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast(t('exportFail', { err: data.error || `HTTP ${res.status}` }), 'error');
+      return;
+    }
+    showToast(t('exportDoneToast', {
+      path: data.path || data.filename || '',
+      count: data.file_count ?? '?',
+    }), 'success');
+    await refreshFiles();
+  } catch (e) {
+    showToast(t('exportFail', { err: e.message || t('netReqFail') }), 'error');
+  } finally {
+    hideLoading();
+  }
+}
+
 function renderCmdHelp() {
   const cmds = [
     ['/autotest [cmd|off]', t('cmdAutotestDesc')],
     ['/clear', t('cmdClearDesc')],
     ['/clip [on|off]', t('cmdClipDesc')],
     ['/dev', t('cmdDevDesc')],
+    ['/export', t('cmdExportDesc')],
     ['/git', t('cmdGitDesc')],
     ['/help [topic]', t('cmdHelpDesc')],
     ['/lang [zh|en|auto]', t('cmdLangDesc')],
@@ -2500,6 +2689,11 @@ async function runCmdPalette(raw) {
     return;
   }
 
+  if (cmd === '/export') {
+    closeModal('cmd-modal');
+    await exportProjectZip();
+    return;
+  }
   if (cmd === '/git') {
     closeModal('cmd-modal');
     await openGitModal();

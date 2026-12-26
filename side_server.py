@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import webbrowser
+import zipfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -31,7 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 IGNORE_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
@@ -415,6 +416,51 @@ def list_project_entries() -> tuple[list[str], list[str]]:
                 continue
             files.append(rel)
     return files, dirs
+
+
+def export_project_zip() -> dict:
+    """将当前项目打包为干净的发布用 ZIP 并保存到项目根目录（自动排除忽略目录、配置、敏感文件、根级 ZIP 与 .gitignore 规则）。"""
+    ignore_patterns = load_ignore_patterns(ROOT_DIR)
+    extra_ignore_files = {".DS_Store", "Thumbs.db"}
+    safe_base = re.sub(r"[^A-Za-z0-9._-]+", "-", PROJECT_NAME).strip(".-") or "project"
+    date_tag = datetime.now().strftime("%Y%m%d")
+    filename = f"{safe_base}-{date_tag}.zip"
+    out_path = ROOT_DIR / filename
+
+    file_count = 0
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
+            cur_dir = Path(dirpath)
+            kept_dirs = []
+            for dname in sorted(dirnames):
+                if dname in IGNORE_DIRS:
+                    continue
+                rel_dir = (cur_dir / dname).relative_to(ROOT_DIR).as_posix()
+                if is_ignored_path(rel_dir, dname, True, ignore_patterns):
+                    continue
+                kept_dirs.append(dname)
+            dirnames[:] = kept_dirs
+
+            for fname in sorted(filenames):
+                if fname in IGNORE_FILES or fname in extra_ignore_files or is_sensitive_file(fname):
+                    continue
+                if cur_dir == ROOT_DIR and fname.lower().endswith(".zip"):
+                    continue
+                full = cur_dir / fname
+                rel = full.relative_to(ROOT_DIR).as_posix()
+                if is_ignored_path(rel, fname, False, ignore_patterns):
+                    continue
+                if not full.is_file():
+                    continue
+                zf.write(full, arcname=f"{safe_base}/{rel}")
+                file_count += 1
+    return {
+        "ok": True,
+        "filename": filename,
+        "path": str(out_path),
+        "file_count": file_count,
+        "size_bytes": out_path.stat().st_size,
+    }
 
 
 def create_project_entry(entry_type: str, rel_path: str) -> dict:
@@ -1251,6 +1297,7 @@ def get_git_status() -> dict:
     if rc_s != 0:
         raise ValueError(err_s.strip() or "Failed to get git status.")
 
+    large_threshold = 10 * 1024 * 1024  # 10 MB
     changes = []
     items = []
     entries = status_out.split("\0")
@@ -1270,10 +1317,25 @@ def get_git_status() -> dict:
             continue
         raw_line = f"{code} {old_path} -> {path_str}" if old_path else f"{code} {path_str}"
         changes.append(raw_line)
-        item = {"status": code.strip() or "M", "path": path_str, "raw": raw_line}
+        item: dict = {"status": code.strip() or "M", "path": path_str, "raw": raw_line}
         if old_path:
             item["old_path"] = old_path
+        if is_sensitive_file(path_str):
+            item["is_sensitive"] = True
+        try:
+            fpath = ROOT_DIR / path_str
+            if fpath.is_file():
+                fsize = fpath.stat().st_size
+                if fsize >= large_threshold:
+                    item["is_large"] = True
+                    item["size_label"] = _format_size(fsize)
+        except OSError:
+            pass
         items.append(item)
+
+    gitignore_path = ROOT_DIR / ".gitignore"
+    has_gitignore = gitignore_path.is_file()
+    missing_gitignore = _check_missing_gitignore_rules(gitignore_path)
 
     return {
         "is_repo": True,
@@ -1283,9 +1345,93 @@ def get_git_status() -> dict:
         "remote_url": remote_url,
         "user_name": user_name,
         "user_email": user_email,
+        "has_gitignore": has_gitignore,
+        "missing_gitignore": missing_gitignore,
         "changes": changes,
         "items": items,
     }
+
+
+GITIGNORE_CORE_RULES = [
+    ".env",
+    ".code_desk_bak/",
+    ".code_desk_trash/",
+    ".code_desk.json",
+    "*.zip",
+]
+GITIGNORE_RECOMMENDED = [
+    ".env",
+    ".env.*",
+    "!.env.example",
+    "__pycache__/",
+    "node_modules/",
+    ".venv/",
+    "*.zip",
+    ".DS_Store",
+    "Thumbs.db",
+    ".code_desk_bak/",
+    ".code_desk_trash/",
+    ".code_desk.json",
+]
+
+
+def _check_missing_gitignore_rules(gitignore_path: Path) -> list[str]:
+    if not gitignore_path.is_file():
+        return list(GITIGNORE_CORE_RULES)
+    try:
+        lines = {
+            line.strip().rstrip("/")
+            for line in gitignore_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+    except OSError:
+        return []
+    missing = []
+    for rule in GITIGNORE_CORE_RULES:
+        if rule.rstrip("/") not in lines and rule not in lines:
+            missing.append(rule)
+    return missing
+
+
+def git_ensure_gitignore() -> dict:
+    gitignore_path = ROOT_DIR / ".gitignore"
+    created = not gitignore_path.is_file()
+    if created:
+        content = "# Auto-generated by Side Coder\n" + "\n".join(GITIGNORE_RECOMMENDED) + "\n"
+        gitignore_path.write_text(content, encoding="utf-8", newline="\n")
+        return {"ok": True, "created": True, "added": list(GITIGNORE_RECOMMENDED)}
+
+    existing_text = gitignore_path.read_text(encoding="utf-8", errors="replace")
+    existing_norm = {
+        line.strip().rstrip("/")
+        for line in existing_text.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    to_add = [
+        r for r in GITIGNORE_CORE_RULES
+        if r.rstrip("/") not in existing_norm and r not in existing_norm
+    ]
+    if not to_add:
+        return {"ok": True, "created": False, "added": []}
+
+    sep = "" if (not existing_text or existing_text.endswith("\n")) else "\n"
+    addition = f"{sep}\n# Added by Side Coder\n" + "\n".join(to_add) + "\n"
+    gitignore_path.write_text(existing_text + addition, encoding="utf-8", newline="\n")
+    return {"ok": True, "created": False, "added": to_add}
+
+
+def git_set_identity(name: str, email: str) -> dict:
+    clean_name = str(name or "").strip()
+    clean_email = str(email or "").strip()
+    if not clean_name or not clean_email:
+        raise ValueError("Both Git user.name and user.email are required.")
+    rc1, out1, err1 = run_git_cmd(["config", "user.name", clean_name], timeout=8)
+    if rc1 != 0:
+        raise ValueError(err1 or out1 or "Failed to set git user.name.")
+    rc2, out2, err2 = run_git_cmd(["config", "user.email", clean_email], timeout=8)
+    if rc2 != 0:
+        raise ValueError(err2 or out2 or "Failed to set git user.email.")
+    return {"ok": True, "user_name": clean_name, "user_email": clean_email}
 
 
 def git_commit_and_push(message: str, push: bool = False, files: list[str] | None = None) -> dict:
@@ -2091,6 +2237,10 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 res = undo_last_change(force=bool(payload.get("force", False)))
                 self._send_json(res)
                 return
+            if parsed.path == "/api/export":
+                res = export_project_zip()
+                self._send_json(res)
+                return
             if parsed.path == "/api/create":
                 res = create_project_entry(payload.get("type", ""), payload.get("path", ""))
                 self._send_json(res)
@@ -2123,6 +2273,17 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 res = git_set_remote(
                     payload.get("url", ""),
                     payload.get("name", "origin"),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/git/gitignore":
+                res = git_ensure_gitignore()
+                self._send_json(res)
+                return
+            if parsed.path == "/api/git/identity":
+                res = git_set_identity(
+                    payload.get("name", ""),
+                    payload.get("email", ""),
                 )
                 self._send_json(res)
                 return

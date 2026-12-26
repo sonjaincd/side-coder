@@ -17,6 +17,7 @@ header { background: #252526; border-bottom: 1px solid #333; padding: 8px 14px; 
 .stat-pill { background: #2d2d2d; border: 1px solid #3c3c3c; color: #cccccc; padding: 2px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
 .stat-pill.stat-warn { background: #4d3800; border-color: #cca700; color: #ffeb99; }
 .stat-pill.stat-danger { background: #5a1d1d; border-color: #f85149; color: #ffdcd7; }
+.ui-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; }
 .toolbar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .tool-btn { min-width: 32px; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 14px; line-height: 1; background: transparent; color: #cccccc; }
 .tool-btn:hover { background: #0e639c; color: #fff; }
@@ -33,6 +34,12 @@ button:disabled, button:disabled:hover { background: #3c3c3c; color: #8c8c8c; cu
 .git-status-box { background: #1e1e1e; border: 1px solid #3c3c3c; border-radius: 4px; padding: 8px 10px; max-height: 220px; overflow: auto; font-family: Consolas, Monaco, monospace; font-size: 12px; line-height: 1.45; color: #d4d4d4; margin: 0 0 12px 0; white-space: normal; word-break: break-all; }
 .git-file-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 3px; cursor: pointer; }
 .git-file-row:hover { background: #2a2d2e; }
+.git-guard-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; margin-bottom: 8px; border-radius: 4px; background: rgba(210, 153, 34, 0.14); border: 1px solid rgba(210, 153, 34, 0.45); color: #f2cc60; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 12px; line-height: 1.4; }
+.git-guard-bar.warn { background: rgba(248, 81, 73, 0.12); border-color: rgba(248, 81, 73, 0.45); color: #ffa198; }
+.git-guard-bar button { padding: 2px 8px; font-size: 11.5px; white-space: nowrap; flex-shrink: 0; }
+.git-badge-danger, .git-badge-warn { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 11px; padding: 1px 6px; border-radius: 3px; white-space: nowrap; flex-shrink: 0; font-weight: 500; }
+.git-badge-danger { background: rgba(248, 81, 73, 0.22); color: #ff948b; border: 1px solid rgba(248, 81, 73, 0.45); }
+.git-badge-warn { background: rgba(210, 153, 34, 0.22); color: #f2cc60; border: 1px solid rgba(210, 153, 34, 0.45); }
 .git-input { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #e0e0e0; border: 1px solid #3c3c3c; border-radius: 4px; padding: 8px 10px; font-size: 13px; outline: none; }
 .git-input:focus { border-color: #0e639c; }
 .cmd-mask { align-items: flex-start; padding-top: 12vh; }
@@ -60,7 +67,11 @@ button.secondary { background: #3a3d41; }
 button.secondary:hover { background: #4a4d52; }
 button.danger { background: #a1260d; }
 .main { flex: 1; display: flex; overflow: hidden; }
-aside { width: 280px; background: #252526; border-right: 1px solid #333; display: flex; flex-direction: column; }
+aside { width: 280px; flex-shrink: 0; background: #252526; border-right: 1px solid #333; display: flex; flex-direction: column; }
+.resizer { width: 5px; cursor: col-resize; background: transparent; flex-shrink: 0; margin-left: -2px; margin-right: -3px; z-index: 10; transition: background 0.15s; }
+.resizer:hover, .resizer.dragging { background: #0e639c; }
+body.project-themed .resizer:hover, body.project-themed .resizer.dragging { background: var(--sc-accent, #0e639c); }
+body.resizing { cursor: col-resize; user-select: none; }
 .aside-bar { padding: 8px; border-bottom: 1px solid #333; display: flex; flex-direction: column; gap: 6px; }
 .aside-bar input { width: 100%; background: #1e1e1e; border: 1px solid #3c3c3c; color: #d4d4d4; padding: 5px 8px; border-radius: 4px; font-size: 12px; }
 .aside-actions { display: flex; align-items: center; gap: 5px; }
@@ -73,10 +84,11 @@ aside { width: 280px; background: #252526; border-right: 1px solid #333; display
 .folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .folder-actions { display: none; gap: 4px; margin-left: auto; }
 .folder-item:hover .folder-actions { display: flex; }
-.folder-actions .icon-btn { padding: 1px 5px; font-size: 11px; background: #2d2d2d; }
+.folder-actions .icon-btn { padding: 2px 4px; font-size: 11px; background: #2d2d2d; display: inline-flex; align-items: center; justify-content: center; }
 .folder-actions .icon-btn:hover { background: #0e639c; }
 .folder-arrow { display: inline-block; width: 12px; text-align: center; color: #8c8c8c; font-size: 11px; flex-shrink: 0; }
-.tree-icon { display: inline-block; width: 16px; text-align: center; font-size: 13px; flex-shrink: 0; }
+.tree-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: #9a9a9a; flex-shrink: 0; }
+.file-item.selected .tree-icon { color: #ffffff; }
 .file-item { display: flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-item:hover { background: #2a2d2e; }
 .file-item.selected { background: #094771; color: #fff; }
@@ -91,10 +103,10 @@ body.project-themed .proto-body { border-top-color: var(--sc-sidebar-border, #2b
 .file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .file-actions { display: none; gap: 4px; margin-left: auto; }
 .file-item:hover .file-actions { display: flex; }
-.file-actions .icon-btn { padding: 1px 5px; font-size: 11px; background: #2d2d2d; }
+.file-actions .icon-btn { padding: 2px 4px; font-size: 11px; background: #2d2d2d; display: inline-flex; align-items: center; justify-content: center; }
 .file-actions .icon-btn:hover { background: #0e639c; }
 .icon-btn.del-btn:hover { background: #a1260d !important; }
-main { flex: 1; overflow-y: auto; padding: 16px 20px; }
+main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 20px; }
 .proto-card { margin-bottom: 16px; border: 1px solid #2b5278; border-radius: 6px; background: #1b242c; overflow: hidden; }
 .proto-head { padding: 8px 12px; background: #212e3a; display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #9cdcfe; }
 .proto-body { margin: 0; padding: 10px 12px; font-family: Consolas, Monaco, monospace; font-size: 12px; line-height: 1.5; color: #cccccc; white-space: pre-wrap; border-top: 1px solid #2b5278; }

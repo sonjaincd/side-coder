@@ -40,7 +40,8 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Command Palette (`/` or `Ctrl+K`)**: Keyboard-navigable palette for running commands, tailing logs, managing context snapshots, switching language, and more.
 - **Run, Auto-Test & Log Loop (`/run`, `/log`)**: Run project commands (30s timeout, tail-200-line cap) or inspect log tails with status-colored output cards. Supports auto-testing after saves/applies and one-click **Rerun** directly from failed entries in the Notifications panel.
 - **Plain-Text Directory Tree (`/tree`)**: Toggle between the interactive file tree and a full ASCII directory tree for AI visibility.
-- **Git Commit & Push (`🚀` / `/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push.
+- **Git Commit & Push with Safety Guards (`🚀` / `/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push. Includes pre-commit guards that auto-uncheck sensitive or large (>10MB) files, offer one-click `.gitignore` creation/completion, and prompt to configure missing Git author identity.
+- **One-Click Clean Source ZIP Export (`/export`)**: Package the current project into a clean release ZIP in the project root, automatically excluding `.git`, backups, trash, local configs, sensitive files, root-level ZIPs, and `.gitignore` rules.
 - **Lightweight Inline Editing**: Edit multiple files simultaneously (`Tab` indent, `Ctrl+S` save) with automatic unsaved draft warnings.
 - **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
 - **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, optional auto-restart after applying patches or saving code, and one-click pinning to the Hub **Apps** tab.
@@ -72,6 +73,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 | `/lang [zh\|en]` | Switch UI language between Chinese and English |
 | `/list` | View all registered `--name` projects, paths, and ports |
 | `/tree` | Toggle interactive tree / plain-text ASCII directory tree |
+| `/export` | Package the current project as a clean source ZIP in the project root |
 | `/git` | Open the Git commit & push modal |
 | `/help [topic]` | Show command list, or open built-in docs (`/help commands`, `/help git`, `/help server`) |
 | `/undo` / `/clear` / `/refresh` / `/msg` | Undo, clear selection, refresh tree, notifications |
@@ -154,7 +156,8 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 - **浮动命令面板（`/` 或 `Ctrl+K`）**：支持方向键选择与回车执行，内置命令运行、日志查看、上下文快照、回收站与语言切换。
 - **运行、自动测试与日志闭环（`/run`、`/log`）**：在项目目录执行命令（30 秒超时保护、末尾 200 行截断）或查看日志末尾；支持保存/应用后自动测试，并可在通知栏（Notifications）的失败记录中一键重跑。
 - **左侧纯文本目录树（`/tree`）**：原地切换交互勾选树与完整 ASCII 目录树，方便 AI 读取全项目结构。
-- **Git 勾选提交与推送（`🚀` / `/git`）**：自动排除 `.code_desk_bak/`、回收站与 `.code_desk.json`，支持按文件勾选精准提交（`--only`）与一键推送。
+- **Git 勾选提交与安全把关（`🚀` / `/git`）**：自动排除 `.code_desk_bak/`、回收站与 `.code_desk.json`，支持按文件勾选精准提交（`--only`）与一键推送；内置提交前把关，自动取消勾选敏感文件与超大文件（>10MB），支持一键生成/补全 `.gitignore` 及配置缺失的 Git 作者身份。
+- **一键打包干净源码 ZIP（`/export`）**：点击顶栏下载图标或输入 `/export`，在项目根目录生成干净的发布用源码压缩包，自动排除 `.git`、备份、回收站、本地配置、敏感文件、根目录 ZIP 与 `.gitignore` 规则。
 - **轻量在线编辑与草稿缓存**：支持多文件同时编辑（`Tab` 缩进、`Ctrl+S` 保存），未保存草稿自动缓存并防误丢提醒。
 - **本地会话安全保护**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并在后端校验请求令牌与本机 `Origin`。
 - **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览、应用补丁或保存代码后自动重启服务，并支持一键将应用固定到 Hub「应用」页。

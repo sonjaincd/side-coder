@@ -16,6 +16,7 @@
 - `/trash`：打开项目回收站（`.code_desk_trash`），支持原位还原或彻底清空。
 - `/undo`：撤销最近一次补丁或删除操作，从 `.code_desk_bak` 恢复备份。
 - `/dev`：打开常驻服务 (Dev Server) 管理面板。
+- `/export`：将当前项目打包为干净的源码 ZIP 保存到项目根目录（自动排除 `.git`、备份、回收站、本地配置、敏感文件与 `.gitignore` 规则）。
 - `/git`：打开 Git 提交与推送面板。
 - `/list`：查看所有通过 `--name` 或 Hub 注册的项目、路径与端口。
 - `/lang [zh|en|auto]`：切换界面与协议语言。
