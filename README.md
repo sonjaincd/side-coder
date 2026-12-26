@@ -43,8 +43,8 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Git Commit & Push (`🚀` / `/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push.
 - **Lightweight Inline Editing**: Edit multiple files simultaneously (`Tab` indent, `Ctrl+S` save) with automatic unsaved draft warnings.
 - **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
-- **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, and optional auto-restart after applying patches or saving code.
-- **Hub Launcher Dashboard (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) to view all registered projects, filter running instances, edit project descriptions, one-click start/open/stop, and add new projects with a native OS folder picker (Windows & macOS).
+- **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, optional auto-restart after applying patches or saving code, and one-click pinning to the Hub **Apps** tab.
+- **Hub Launcher Dashboard & Standalone Apps Tab (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) with dedicated **Projects** and **Apps** tabs (customizable default landing tab). Manage all registered projects with a native OS folder picker (Windows & macOS), or launch, open, and stop pinned web apps directly from the Hub without opening the code workbench.
 - **Project Color Themes & Visual Sync**: 10 curated dark themes (Morandi & Gem/Neon) with 3 tint depths (light/medium/deep), synced across Hub cards, workbench sidebar, protocol header, and dynamic colored Favicon—with a global toggle in Hub.
 - **Built-in Help Docs (`❓` / `/help <topic>`)**: Cross-project help guides (`commands`, `git`, `server`) readable on demand by both humans and sidebar AI.
 - **Multi-Project Isolation & Aliases**: Auto-assigns stable ports (`50000–65000`), remembers `--name` aliases, and supports silent background mode (`--bg`).
@@ -157,8 +157,8 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 - **Git 勾选提交与推送（`🚀` / `/git`）**：自动排除 `.code_desk_bak/`、回收站与 `.code_desk.json`，支持按文件勾选精准提交（`--only`）与一键推送。
 - **轻量在线编辑与草稿缓存**：支持多文件同时编辑（`Tab` 缩进、`Ctrl+S` 保存），未保存草稿自动缓存并防误丢提醒。
 - **本地会话安全保护**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并在后端校验请求令牌与本机 `Origin`。
-- **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览，以及在应用补丁或保存代码后自动重启服务。
-- **Hub 总控台（`--hub`）**：固定端口的项目启动中心（默认 `http://127.0.0.1:49999`），可在浏览器中总览所有已注册项目与运行状态，支持「只看运行中」筛选、项目描述编辑、一键启停/打开，以及调用系统原生文件夹选择器（兼容 Windows/macOS）添加新项目。
+- **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览、应用补丁或保存代码后自动重启服务，并支持一键将应用固定到 Hub「应用」页。
+- **Hub 总控台与独立「应用」启动台（`--hub`）**：固定端口的控制中心（默认 `http://127.0.0.1:49999`），内置「项目」与「应用」双视图并支持自定义默认首页。既可总览、筛选、启停与通过系统原生文件夹选择器（兼容 Windows/macOS）添加代码项目，也可直接在「应用」页独立启动、打开和停止已固定的本地 Web 应用，无需打开代码工作台。
 - **项目主题色与视觉联动**：内置 10 款暗色主题（莫兰迪 + 宝石霓虹）与 3 档染色深度（轻度/中度/浓郁），Hub 卡片、工作台目录树、协议标题栏与浏览器动态彩色 Favicon 实时联动，并支持在 Hub 顶部一键总开关。
 - **跨项目内置帮助文档（`❓` / `/help <主题>`）**：内置 `commands`、`git`、`server` 等使用指南，在任意项目中均可按需展开，方便人阅读或让侧栏 AI 直接读取后逐步指导操作。
 - **多项目隔离与别名管理**：自动在 `50000-65000` 分配固定端口，支持 `--name` 别名记忆与 `--bg` 后台静默运行。
