@@ -1,0 +1,24 @@
+# Side Coder Git 提交与推送指南
+
+点击顶栏 `🚀` 按钮或输入 `/git` 打开 Git 提交与推送面板。
+
+## 1. 日常提交流程
+1. 面板会自动读取当前分支、远程仓库与变更文件列表（自动忽略 `.code_desk_bak`、`.code_desk_trash` 与 `.code_desk.json`）。
+2. 勾选需要纳入本次提交的文件（默认全选）。
+3. 填写提交说明（Commit Message），例如：`feat: add built-in help docs`。
+4. 点击 **仅提交**（本地 commit）或 **提交并推送**（commit + push；首次推送无 upstream 分支时会自动执行 `git push -u`）。
+
+## 2. 绑定或修改远程仓库
+- 点击面板右上角的 **🔗 绑定远程** / **🔗 修改远程**，填入 SSH 或 HTTPS 地址（如 `git@github.com:user/repo.git`）。
+- 面板顶部会展示当前 `origin` 地址以及当前仓库生效的 `user.name <user.email>`，方便在推送前核对身份。
+
+## 3. 多账号（GitHub / Gitee 等）配置建议
+如果需要为不同项目使用不同的 Git 账号，建议在对应项目根目录单独设置局部身份（不会影响全局配置）：
+- 在命令面板运行：
+  - `/run git config user.name "你的用户名"`
+  - `/run git config user.email "你的邮箱"`
+- 若使用多把 SSH Key，可在 `~/.ssh/config` 中配置不同 `Host` 别名，再通过「🔗 修改远程」将远程地址改为对应别名（例如 `git@github-work:user/repo.git`）。
+
+## 4. 常见排查
+- **提示不是 Git 仓库**：先在项目目录执行 `git init` 初始化仓库。
+- **推送超时或失败**：检查网络/代理或 SSH Key 权限，可在命令面板用 `/run git status` 或 `/run git remote -v` 排查。

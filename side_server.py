@@ -31,11 +31,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
+VERSION = "0.2.0"
+
 IGNORE_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
     ".code_desk_bak", "dist", "build", ".idea", ".vscode", ".next"
 }
-IGNORE_FILES = {".code_desk.json", "projects.json"}
+IGNORE_FILES = {".code_desk.json", "projects.json", "hub_settings.json"}
 CONFIG_FILENAME = ".code_desk.json"
 TRASH_DIR_NAME = ".code_desk_trash"
 IGNORE_DIRS.add(TRASH_DIR_NAME)
@@ -54,6 +56,8 @@ DANGEROUS_CMD_PATTERNS = [
 ]
 APP_DIR: Path = Path(__file__).resolve().parent
 REGISTRY_PATH: Path = APP_DIR / "projects.json"
+HUB_SETTINGS_PATH: Path = APP_DIR / "hub_settings.json"
+VALID_THEME_DEPTHS = {"light", "medium", "deep"}
 DEFAULT_REGISTRY: dict = {
     "neon-snake": {
         "root": "examples/neon-snake",
@@ -67,6 +71,7 @@ PORT_RANGE_END = 65000
 MAX_FILE_SIZE = 512 * 1024  # 512KB，防止误点二进制大文件卡死页面
 
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
+HELPS_DIR: Path = APP_DIR / "helps"
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -104,6 +109,48 @@ def save_registry(registry: dict):
         json.dumps(registry, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+def load_hub_settings() -> dict:
+    defaults = {"theme_enabled": True}
+    if not HUB_SETTINGS_PATH.exists():
+        return defaults
+    try:
+        data = json.loads(HUB_SETTINGS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            defaults.update(data)
+    except Exception:
+        pass
+    return defaults
+
+
+def save_hub_settings(updates: dict) -> dict:
+    settings = load_hub_settings()
+    settings.update(updates)
+    HUB_SETTINGS_PATH.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return settings
+
+
+def get_project_theme_info(root_dir: Path, project_name: str) -> dict:
+    registry = load_registry()
+    matched = None
+    for name, info in registry.items():
+        if not isinstance(info, dict):
+            continue
+        reg_root = resolve_registry_root(str(info.get("root", "")))
+        if reg_root is not None and reg_root == root_dir:
+            matched = info
+            break
+    if matched is None and project_name in registry and isinstance(registry[project_name], dict):
+        matched = registry[project_name]
+    theme = str((matched or {}).get("theme", "") or "").strip()
+    depth = str((matched or {}).get("depth", "light") or "light").strip()
+    if depth not in VALID_THEME_DEPTHS:
+        depth = "light"
+    return {"theme": theme, "depth": depth}
 
 
 def print_registry():
@@ -918,6 +965,8 @@ def preview_operations(raw_text: str) -> dict:
         results.append(item)
 
     return {
+        "declared_project": declared_project or "",
+        "project_mismatch": bool(project_warning),
         "project_warning": project_warning,
         "items": results
     }
@@ -1462,6 +1511,81 @@ def read_log_tail(rel_path: str, lines: int = 100) -> dict:
     }
 
 
+def list_help_docs() -> list[dict]:
+    if not HELPS_DIR.is_dir():
+        return []
+    docs = []
+    for p in sorted(HELPS_DIR.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in (".md", ".txt"):
+            continue
+        title = p.stem
+        try:
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = line.strip()
+                if s.startswith("#"):
+                    title = s.lstrip("#").strip() or p.stem
+                    break
+        except OSError:
+            pass
+        docs.append({"id": p.stem, "file": p.name, "title": title})
+    return docs
+
+
+def read_help_doc(topic: str = "") -> dict:
+    docs = list_help_docs()
+    if not docs:
+        raise FileNotFoundError("No help documents found in helps/ directory.")
+    raw = str(topic or "").strip().lower()
+    if raw.endswith(".md"):
+        raw = raw[:-3]
+    if not raw or raw in ("index", "all", "list"):
+        lines = [
+            "# Side Coder 内置帮助目录",
+            "",
+            "在命令面板（Ctrl+/ 或 Ctrl+K）输入 `/help <主题>` 可直接展开对应文档：",
+            "",
+        ]
+        for d in docs:
+            lines.append(f"- `/help {d['id']}` — {d['title']} (`helps/{d['file']}`)")
+        lines.append("")
+        lines.append("---")
+        lines.append("")
+        first = HELPS_DIR / docs[0]["file"]
+        lines.append(first.read_text(encoding="utf-8", errors="replace").strip())
+        return {
+            "ok": True,
+            "topic": docs[0]["id"],
+            "title": f"Help Index · {docs[0]['title']}",
+            "docs": docs,
+            "content": "\n".join(lines),
+        }
+    matched = None
+    for d in docs:
+        if d["id"].lower() == raw or d["file"].lower() == raw:
+            matched = d
+            break
+    if matched is None:
+        for d in docs:
+            if raw in d["id"].lower() or raw in d["title"].lower():
+                matched = d
+                break
+    if matched is None:
+        avail = ", ".join(d["id"] for d in docs)
+        raise FileNotFoundError(f"Help topic '{topic}' not found. Available topics: {avail}")
+    target = (HELPS_DIR / matched["file"]).resolve()
+    target.relative_to(HELPS_DIR.resolve())
+    text = target.read_text(encoding="utf-8", errors="replace")
+    other_topics = " | ".join(f"/help {d['id']}" for d in docs)
+    content = f"[可用主题: {other_topics}]\n\n{text.strip()}"
+    return {
+        "ok": True,
+        "topic": matched["id"],
+        "title": matched["title"],
+        "docs": docs,
+        "content": content,
+    }
+
+
 DEV_LOG_MAX_LINES = 400
 _DEV_LOCK = threading.Lock()
 _DEV_STATE: dict = {
@@ -1645,6 +1769,133 @@ def clear_dev_server_logs() -> dict:
     return get_dev_server_status()
 
 
+def read_system_clipboard() -> str:
+    """零依赖读取系统剪贴板纯文本，失败时静默返回空字符串。"""
+    if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.OpenClipboard.restype = ctypes.c_int
+            user32.IsClipboardFormatAvailable.argtypes = [ctypes.c_uint]
+            user32.IsClipboardFormatAvailable.restype = ctypes.c_int
+            user32.GetClipboardData.argtypes = [ctypes.c_uint]
+            user32.GetClipboardData.restype = ctypes.c_void_p
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = ctypes.c_int
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = ctypes.c_int
+
+            cf_unicode_text = 13
+            if not user32.IsClipboardFormatAvailable(cf_unicode_text):
+                return ""
+            if not user32.OpenClipboard(None):
+                return ""
+            try:
+                handle = user32.GetClipboardData(cf_unicode_text)
+                if not handle:
+                    return ""
+                ptr = kernel32.GlobalLock(handle)
+                if not ptr:
+                    return ""
+                try:
+                    return ctypes.wstring_at(ptr) or ""
+                finally:
+                    kernel32.GlobalUnlock(handle)
+            finally:
+                user32.CloseClipboard()
+        except Exception:
+            return ""
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["pbpaste"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=1.0,
+            )
+            return proc.stdout if proc.returncode == 0 else ""
+        except Exception:
+            return ""
+    for cmd in (["wl-paste", "--no-newline"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "--clipboard", "--output"]):
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=1.0,
+            )
+            if proc.returncode == 0:
+                return proc.stdout
+        except Exception:
+            continue
+    return ""
+
+
+def inspect_clipboard_for_project(last_hash: str = "") -> dict:
+    text = read_system_clipboard()
+    if not text or len(text) > 1024 * 1024:
+        return {"changed": bool(last_hash), "hash": "", "kind": "none"}
+
+    clip_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    if last_hash and clip_hash == last_hash:
+        return {"changed": False, "hash": clip_hash}
+
+    clean = text.replace("\r\n", "\n").strip()
+    clean = re.sub(r"^```[a-zA-Z0-9_-]*\n", "", clean)
+    clean = re.sub(r"\n```$", "", clean)
+
+    proj_match = re.search(r"^PROJECT:\s*(.+)$", clean, flags=re.MULTILINE)
+    declared_project = proj_match.group(1).strip() if proj_match else ""
+    if not declared_project or declared_project != PROJECT_NAME:
+        return {"changed": True, "hash": clip_hash, "kind": "none"}
+
+    file_matches = re.findall(r"^FILE:\s*(.+)$", clean, flags=re.MULTILINE)
+    mode_match = re.search(r"^MODE:\s*(PATCH|FULL|DELETE)\s*$", clean, flags=re.MULTILINE | re.IGNORECASE)
+    if file_matches and mode_match:
+        return {
+            "changed": True,
+            "hash": clip_hash,
+            "kind": "patch",
+            "count": len(file_matches),
+            "project": declared_project,
+            "text": text,
+        }
+
+    sel_match = re.search(r"^(SELECT_ADD|SELECT):(.*)$", clean, flags=re.MULTILINE | re.IGNORECASE)
+    if sel_match:
+        tail_lines = clean[sel_match.start():].splitlines()
+        count = 0
+        first_tail = sel_match.group(2).strip()
+        if first_tail and not first_tail.startswith(("（", "(")):
+            count += 1
+        for line in tail_lines[1:]:
+            s = line.strip()
+            if not s:
+                continue
+            if s.startswith("```"):
+                break
+            count += 1
+        if count > 0:
+            return {
+                "changed": True,
+                "hash": clip_hash,
+                "kind": "select",
+                "count": count,
+                "project": declared_project,
+                "text": text,
+            }
+
+    return {"changed": True, "hash": clip_hash, "kind": "none"}
+
+
 class CodeDeskHandler(BaseHTTPRequestHandler):
     def _send_json(self, obj: dict, status: int = 200):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1710,9 +1961,15 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/meta":
             cfg = load_project_config()
             dev_status = get_dev_server_status()
+            hub_settings = load_hub_settings()
+            theme_info = get_project_theme_info(ROOT_DIR, PROJECT_NAME)
             self._send_json({
+                "version": VERSION,
                 "project": PROJECT_NAME,
                 "root": str(ROOT_DIR),
+                "theme_enabled": bool(hub_settings.get("theme_enabled", True)),
+                "theme": theme_info["theme"],
+                "depth": theme_info["depth"],
                 "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
                 "auto_test_cmd": str(cfg.get("auto_test_cmd", "")),
                 "dev_server_cmd": dev_status["command"],
@@ -1729,9 +1986,26 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/trash":
             self._send_json({"items": list_trash_items()})
             return
+        if parsed.path == "/api/help":
+            qs = parse_qs(parsed.query)
+            topic = qs.get("topic", [""])[0]
+            try:
+                self._send_json(read_help_doc(topic))
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=400)
+            return
 
         if parsed.path == "/api/dev/status":
             self._send_json(get_dev_server_status())
+            return
+        if parsed.path == "/api/clipboard":
+            sec_err = self._verify_post_security(parsed.path)
+            if sec_err:
+                self._send_json({"error": sec_err}, status=403)
+                return
+            qs = parse_qs(parsed.query)
+            last_hash = qs.get("last_hash", [""])[0]
+            self._send_json(inspect_clipboard_for_project(last_hash))
             return
         if parsed.path == "/api/projects":
             registry = load_registry()
@@ -1787,6 +2061,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
             if parsed.path == "/api/apply":
+                declared_project = str(payload.get("project", "") or "").strip()
+                if declared_project and declared_project != PROJECT_NAME:
+                    raise ValueError(
+                        f"Project mismatch! Patch declares '{declared_project}', "
+                        f"but current workspace is '{PROJECT_NAME}'."
+                    )
                 res = backup_and_write(payload.get("changes", []))
                 self._send_json(res)
                 return
@@ -1977,11 +2257,16 @@ def _probe_project_entry(name: str, info: dict) -> dict:
                     dev_url = str(data.get("dev_server_url", "") or "")
         except Exception:
             running = False
+    depth = str(info.get("depth", "light") or "light").strip()
+    if depth not in VALID_THEME_DEPTHS:
+        depth = "light"
     return {
         "name": name,
         "root": root_str,
         "port": port,
         "description": str(info.get("description", "") or "").strip(),
+        "theme": str(info.get("theme", "") or "").strip(),
+        "depth": depth,
         "url": f"http://127.0.0.1:{port}" if port else "",
         "exists": exists,
         "running": running,
@@ -2054,6 +2339,10 @@ def hub_add_project(
     entry = {"root": str(root_dir), "port": port}
     if desc:
         entry["description"] = desc
+    if reg_entry.get("theme"):
+        entry["theme"] = str(reg_entry["theme"]).strip()
+    if reg_entry.get("depth") in VALID_THEME_DEPTHS:
+        entry["depth"] = str(reg_entry["depth"]).strip()
     registry[alias] = entry
     save_registry(registry)
 
@@ -2087,6 +2376,26 @@ def hub_update_project_description(name: str, description: str = "") -> dict:
     registry[alias] = entry
     save_registry(registry)
     return {"ok": True, "name": alias, "description": desc}
+
+
+def hub_update_project_theme(name: str, theme: str = "", depth: str = "light") -> dict:
+    alias = str(name or "").strip()
+    theme_id = str(theme or "").strip()[:40]
+    depth_id = str(depth or "light").strip()
+    if depth_id not in VALID_THEME_DEPTHS:
+        depth_id = "light"
+    registry = load_registry()
+    if alias not in registry:
+        raise ValueError(f"Project '{alias}' not found in registry.")
+    entry = dict(registry[alias])
+    if theme_id:
+        entry["theme"] = theme_id
+    else:
+        entry.pop("theme", None)
+    entry["depth"] = depth_id
+    registry[alias] = entry
+    save_registry(registry)
+    return {"ok": True, "name": alias, "theme": theme_id, "depth": depth_id}
 
 
 def hub_pick_directory(initial_dir: str = "") -> dict:
@@ -2306,10 +2615,13 @@ class HubHandler(BaseHTTPRequestHandler):
             self._send_static(parsed.path[len("/static/"):])
             return
         if parsed.path == "/api/hub/meta":
+            settings = load_hub_settings()
             self._send_json({
                 "mode": "hub",
+                "version": VERSION,
                 "port": self.server.server_port,
                 "registry_path": str(REGISTRY_PATH),
+                "theme_enabled": bool(settings.get("theme_enabled", True)),
             })
             return
         if parsed.path == "/api/hub/projects":
@@ -2341,6 +2653,21 @@ class HubHandler(BaseHTTPRequestHandler):
                     str(payload.get("description", "")),
                 )
                 self._send_json(res)
+                return
+            if parsed.path == "/api/hub/projects/theme":
+                res = hub_update_project_theme(
+                    payload.get("name", ""),
+                    str(payload.get("theme", "")),
+                    str(payload.get("depth", "light")),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/settings":
+                updates = {}
+                if "theme_enabled" in payload:
+                    updates["theme_enabled"] = bool(payload.get("theme_enabled", True))
+                settings = save_hub_settings(updates)
+                self._send_json({"ok": True, **settings})
                 return
             if parsed.path == "/api/hub/browse":
                 res = hub_pick_directory(str(payload.get("initial_dir", "")))
@@ -2519,7 +2846,10 @@ def main():
     )
 
     if alias:
-        registry[alias] = {"root": str(ROOT_DIR), "port": port}
+        updated_entry = dict(reg_entry) if isinstance(reg_entry, dict) else {}
+        updated_entry["root"] = str(ROOT_DIR)
+        updated_entry["port"] = port
+        registry[alias] = updated_entry
         save_registry(registry)
 
     url = f"http://127.0.0.1:{port}"

@@ -1,5 +1,6 @@
 .code_desk.json
 projects.json
+hub_settings.json
 .code_desk_bak/
 .code_desk_trash/
 __pycache__/

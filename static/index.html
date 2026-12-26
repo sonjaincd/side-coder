@@ -4,19 +4,17 @@
   <meta charset="UTF-8" />
   <title>Code Desk</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <script src="/static/themes.js"></script>
 </head>
 <body>
 <header>
   <div class="title-wrap">
     <span class="badge" id="proj-name">Code Desk</span>
+    <span class="version-badge" id="proj-version" style="display:none;"></span>
     <span class="muted" id="proj-root"></span>
-    <span class="stat-pill" id="sel-stats" data-i18n="statsEmpty">已选 0 个文件 · 0 字符</span>
   </div>
   <div class="toolbar">
-    <button class="tool-btn secondary" onclick="refreshFiles()" data-i18n-title="tipRefresh" title="刷新目录">🔄</button>
-    <button class="tool-btn secondary" onclick="clearSelection()" data-i18n-title="tipClearSel" title="清空已选文件">🧹</button>
     <button class="tool-btn secondary" onclick="undoLastChange()" data-i18n-title="tipUndo" title="撤销上次修改">↩️</button>
-    <button class="tool-btn secondary" id="msg-btn" onclick="openMsgModal()" data-i18n-title="tipMsg" title="查看历史通知消息">🔔</button>
     <span class="toolbar-sep"></span>
     <button class="tool-btn" onclick="previewFromClipboard()" data-i18n-title="tipClipDiff" title="从剪贴板预览 Diff（也可在空白处直接按 Ctrl+V）">📋</button>
     <button class="tool-btn secondary" onclick="openPasteModal()" data-i18n-title="tipPaste" title="手动粘贴补丁">📝</button>
@@ -32,9 +30,13 @@
   <aside>
     <div class="aside-bar">
       <input id="filter-input" data-i18n-placeholder="filterPlaceholder" placeholder="筛选文件路径..." oninput="renderFileList()" />
-      <button class="icon-btn" data-i18n-title="tipNewFileRoot" title="在根目录新建空白文件" onclick="createEntry('file')">+📄</button>
-      <button class="icon-btn" data-i18n-title="tipNewDirRoot" title="在根目录新建文件夹" onclick="createEntry('dir')">+📁</button>
-      <button class="icon-btn" id="aside-tree-btn" data-i18n-title="tipTreeToggle" title="切换纯文本完整目录树（AI 可读）" onclick="toggleProjectTree()" style="display:inline-flex; align-items:center; justify-content:center;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5v11"/><path d="M3.5 4.5h9"/><path d="M3.5 8.5h6.5"/><path d="M3.5 12.5h9"/></svg></button>
+      <div class="aside-actions">
+        <button class="icon-btn" data-i18n-title="tipNewFileRoot" title="在根目录新建空白文件" onclick="createEntry('file')">+📄</button>
+        <button class="icon-btn" data-i18n-title="tipNewDirRoot" title="在根目录新建文件夹" onclick="createEntry('dir')">+📁</button>
+        <button class="icon-btn" data-i18n-title="tipRefresh" title="刷新目录" onclick="refreshFiles()">🔄</button>
+        <button class="icon-btn" data-i18n-title="tipClearSel" title="清空已选文件" onclick="clearSelection()">🧹</button>
+        <button class="icon-btn" id="aside-tree-btn" data-i18n-title="tipTreeToggle" title="切换纯文本完整目录树（AI 可读）" onclick="toggleProjectTree()"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5v11"/><path d="M3.5 4.5h9"/><path d="M3.5 8.5h6.5"/><path d="M3.5 12.5h9"/></svg></button>
+      </div>
     </div>
     <div id="file-list"></div>
     <div id="aside-tree-wrap" class="aside-tree-wrap" style="display:none;">
@@ -78,6 +80,21 @@
     </div>
   </main>
 </div>
+
+<footer class="status-bar" id="status-bar">
+  <div class="status-left">
+    <span class="stat-pill" id="sel-stats" data-i18n="statsEmpty">已选 0 个文件 · 0 字符</span>
+  </div>
+  <div class="status-right">
+    <label class="status-switch" id="clip-watch-wrap" title="自动感应剪贴板">
+      <span data-i18n="statusClipWatch">剪贴板感应</span>
+      <input type="checkbox" id="clip-watch-cb" onchange="setClipWatchEnabled(this.checked)" />
+      <span class="switch-track"><span class="switch-thumb"></span></span>
+    </label>
+    <button class="status-btn" id="msg-btn" onclick="openMsgModal()" data-i18n-title="tipMsg" title="查看历史通知消息">🔔</button>
+    <button class="status-btn" onclick="openHelpDoc('')" data-i18n="statusHelp" data-i18n-title="tipHelp" title="内置帮助文档（/help <主题>）">❓ 帮助</button>
+  </div>
+</footer>
 
 <!-- 手动粘贴补丁弹窗 -->
 <div class="modal-mask" id="paste-modal">

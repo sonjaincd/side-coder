@@ -1,18 +1,20 @@
 let allFiles = [];
 let allDirs = [];
 let selectedFiles = [];
+let prevSelectedCount = 0;
 let collapsedDirs = new Set();
 let initialCollapseApplied = false;
 let editingFiles = new Set();
 let readingModeFiles = new Set();
 const editDrafts = new Map();
 let pendingChanges = [];
+let pendingPatchProject = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
 
 const _origFetch = window.fetch.bind(window);
 window.fetch = (input, init = {}) => {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
-  if (url.startsWith('/api/') && (init.method || 'GET').toUpperCase() === 'POST') {
+  if (url.startsWith('/api/') && ((init.method || 'GET').toUpperCase() === 'POST' || url.startsWith('/api/clipboard'))) {
     init = {
       ...init,
       headers: {
@@ -25,8 +27,12 @@ window.fetch = (input, init = {}) => {
 };
 let messageHistory = [];
 let metaInfo = {
+  version: "",
   project: "",
   root: "",
+  theme_enabled: true,
+  theme: "",
+  depth: "light",
   auto_test_enabled: false,
   auto_test_cmd: "",
   dev_server_cmd: "",
@@ -34,6 +40,48 @@ let metaInfo = {
   dev_server_auto_restart: false,
   dev_server_running: false,
 };
+
+function applyProjectTheme() {
+  if (!window.SideCoderThemes) return;
+  const enabled = metaInfo.theme_enabled !== false;
+  if (!enabled) {
+    document.body.classList.remove('project-themed');
+    window.SideCoderThemes.applyFavicon(null, false);
+    return;
+  }
+  const th = window.SideCoderThemes.resolveTheme(metaInfo.theme, metaInfo.project);
+  const dp = window.SideCoderThemes.resolveDepth(metaInfo.depth);
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty('--sc-accent', th.accent);
+  rootStyle.setProperty('--sc-sidebar-bg', `rgba(${th.rgb}, ${dp.sidebarAlpha})`);
+  rootStyle.setProperty('--sc-sidebar-border', `rgba(${th.rgb}, ${dp.sidebarBorderAlpha})`);
+  rootStyle.setProperty('--sc-active-bg', `rgba(${th.rgb}, ${dp.activeAlpha})`);
+  document.body.classList.add('project-themed');
+  window.SideCoderThemes.applyFavicon(th.accent, true);
+}
+
+let themeSyncInFlight = false;
+async function syncProjectThemeFromMeta() {
+  if (themeSyncInFlight) return;
+  themeSyncInFlight = true;
+  try {
+    const res = await fetch('/api/meta');
+    if (!res.ok) return;
+    const latest = await res.json();
+    const changed =
+      metaInfo.theme_enabled !== latest.theme_enabled ||
+      metaInfo.theme !== latest.theme ||
+      metaInfo.depth !== latest.depth;
+    metaInfo.theme_enabled = latest.theme_enabled;
+    metaInfo.theme = latest.theme;
+    metaInfo.depth = latest.depth;
+    if (changed) applyProjectTheme();
+  } catch (e) {
+    // ignore transient network errors on background tab focus
+  } finally {
+    themeSyncInFlight = false;
+  }
+}
 let lastRunCommand = "";
 let lastRunAction = null;
 let lastAiFeedbackText = "";
@@ -48,6 +96,14 @@ async function init() {
   document.title = `Side Coder - ${metaInfo.project}`;
   document.getElementById('proj-name').textContent = metaInfo.project;
   document.getElementById('proj-root').textContent = metaInfo.root;
+  if (metaInfo.version) {
+    const vEl = document.getElementById('proj-version');
+    if (vEl) {
+      vEl.textContent = 'v' + metaInfo.version;
+      vEl.style.display = '';
+    }
+  }
+  applyProjectTheme();
   applyI18n();
   loadReadingModeFiles();
   updateAutoTestBtn();
@@ -58,6 +114,7 @@ async function init() {
   });
   renderProtocolBox();
   await refreshFiles();
+  startClipboardWatcher();
 }
 
 function getViewModeStorageKey() {
@@ -278,11 +335,18 @@ function renderProtocolBox() {
   document.getElementById('proto-body').textContent = getProtocolText();
 }
 
-function toggleProtocol() {
+function setProtocolCollapsed(collapsed) {
   const el = document.getElementById('proto-body');
   const btn = document.getElementById('proto-toggle-btn');
-  const collapsed = el.classList.toggle('collapsed');
+  if (!el || !btn) return;
+  el.classList.toggle('collapsed', Boolean(collapsed));
   btn.textContent = collapsed ? t('protoExpand') : t('protoCollapse');
+}
+
+function toggleProtocol() {
+  const el = document.getElementById('proto-body');
+  if (!el) return;
+  setProtocolCollapsed(!el.classList.contains('collapsed'));
 }
 
 async function copyProtocol() {
@@ -354,6 +418,7 @@ async function copyProjectTree() {
 }
 
 async function refreshFiles() {
+  syncProjectThemeFromMeta();
   const res = await fetch('/api/files');
   const data = await res.json();
   allFiles = data.files || [];
@@ -672,6 +737,10 @@ async function clearSelection() {
 async function renderCodeView() {
   const view = document.getElementById('code-view');
   const statsEl = document.getElementById('sel-stats');
+  if (selectedFiles.length > 0 && prevSelectedCount === 0) {
+    setProtocolCollapsed(true);
+  }
+  prevSelectedCount = selectedFiles.length;
   if (!selectedFiles.length) {
     statsEl.textContent = t('statsEmpty');
     statsEl.className = 'stat-pill';
@@ -919,6 +988,7 @@ async function previewPatchText(rawText) {
   }
   const body = document.getElementById('diff-body');
   pendingChanges = [];
+  pendingPatchProject = data.declared_project || "";
 
   if (data.error) {
     window.__LAST_PATCH_FIX_PROMPT__ = t('patchParseFixPrompt', { err: data.error });
@@ -934,9 +1004,10 @@ async function previewPatchText(rawText) {
 
   let html = '';
   let hasError = false;
+  const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
   const failedLines = [];
   if (data.project_warning) {
-    html += `<div class="warn-box">⚠️ ${escapeHtml(data.project_warning)}</div>`;
+    html += `<div class="err-box">🚫 ${escapeHtml(data.project_warning)}</div>`;
   }
 
   for (const item of data.items) {
@@ -982,7 +1053,7 @@ async function previewPatchText(rawText) {
   }
   body.innerHTML = html;
   updateAutoTestBtn();
-  document.getElementById('apply-btn').disabled = hasError || pendingChanges.length === 0;
+  document.getElementById('apply-btn').disabled = projectMismatch || hasError || pendingChanges.length === 0;
   document.getElementById('diff-modal').classList.add('open');
 }
 
@@ -1005,7 +1076,7 @@ async function applyChanges() {
     const res = await fetch('/api/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ changes: pendingChanges })
+      body: JSON.stringify({ project: pendingPatchProject, changes: pendingChanges })
     });
     data = await res.json();
   } catch (e) {
@@ -1456,6 +1527,11 @@ async function tryHandleSelectCommand(rawText) {
   }
   if (!mode) return false;
 
+  if (projWarn) {
+    showToast(`🚫 ${projWarn}`, 'error');
+    return true;
+  }
+
   const candidates = [];
   const firstTail = lines[startIdx].trim().replace(/^(SELECT_ADD|SELECT):/i, '').trim();
   if (firstTail && !firstTail.startsWith('（') && !firstTail.startsWith('(')) {
@@ -1512,6 +1588,7 @@ async function tryHandleSelectCommand(rawText) {
     }
   }
 
+  setProtocolCollapsed(true);
   renderFileList();
   showLoading(t('loadingSelect'));
   try {
@@ -1521,9 +1598,8 @@ async function tryHandleSelectCommand(rawText) {
   }
 
   const msgs = [t('selectDone', { count: matched.length })];
-  if (projWarn) msgs.push(projWarn);
   if (missing.length) msgs.push(t('selectMissing', { list: missing.join(', ') }));
-  showToast(msgs.join('\n'), missing.length || projWarn ? 'warn' : 'success');
+  showToast(msgs.join('\n'), missing.length ? 'warn' : 'success');
   return true;
 }
 
@@ -1555,6 +1631,7 @@ document.addEventListener('paste', (e) => {
     return;
   }
   e.preventDefault();
+  hideClipFloat(true);
   tryHandleSelectCommand(text).then(handled => {
     if (!handled) previewPatchText(text);
   });
@@ -1813,12 +1890,44 @@ async function executeLogTail(pathStr, lines = 100) {
   }
 }
 
+async function openHelpDoc(topic = '') {
+  lastRunAction = { type: 'help', value: topic };
+  showRunCard({
+    state: '',
+    badge: 'HELP',
+    title: topic ? `/help ${topic}` : 'Help',
+    meta: t('helpLoading'),
+    output: t('helpLoading'),
+  });
+  try {
+    const q = topic ? '?topic=' + encodeURIComponent(topic) : '';
+    const res = await fetch('/api/help' + q);
+    const data = await res.json();
+    if (data.error) {
+      showRunCard({ state: 'fail', badge: 'HELP', title: topic || 'Help', meta: t('logMetaFail'), output: data.error });
+      return;
+    }
+    const topicsStr = (data.docs || []).map(d => d.id).join(' / ');
+    showRunCard({
+      state: 'ok',
+      badge: 'HELP',
+      title: data.title || 'Help',
+      meta: topicsStr ? t('helpMetaTopics', { topics: topicsStr }) : '',
+      output: data.content || '',
+    });
+  } catch (e) {
+    showRunCard({ state: 'fail', badge: 'HELP', title: topic || 'Help', meta: t('runMetaReqErr'), output: e.message });
+  }
+}
+
 async function rerunLastAction() {
   if (!lastRunAction) return;
   if (lastRunAction.type === 'run') {
     await executeProjectRun(lastRunAction.value);
   } else if (lastRunAction.type === 'log') {
     await executeLogTail(lastRunAction.value, lastRunAction.lines);
+  } else if (lastRunAction.type === 'help') {
+    await openHelpDoc(lastRunAction.value);
   }
 }
 
@@ -2069,9 +2178,10 @@ function renderCmdHelp() {
   const cmds = [
     ['/autotest [cmd|off]', t('cmdAutotestDesc')],
     ['/clear', t('cmdClearDesc')],
+    ['/clip [on|off]', t('cmdClipDesc')],
     ['/dev', t('cmdDevDesc')],
     ['/git', t('cmdGitDesc')],
-    ['/help', t('cmdHelpDesc')],
+    ['/help [topic]', t('cmdHelpDesc')],
     ['/lang [zh|en|auto]', t('cmdLangDesc')],
     ['/list', t('cmdListDesc')],
     ['/load <name>', t('cmdLoadDesc')],
@@ -2157,6 +2267,11 @@ async function runCmdPalette(raw) {
   }
 
   if (cmd === '/help' || cmd === 'help') {
+    if (arg) {
+      closeModal('cmd-modal');
+      await openHelpDoc(arg);
+      return;
+    }
     out.innerHTML = renderCmdHelp();
     return;
   }
@@ -2330,6 +2445,13 @@ async function runCmdPalette(raw) {
     showToast(t('toastCleared'), 'info');
     return;
   }
+  if (cmd === '/clip') {
+    closeModal('cmd-modal');
+    const a = arg.toLowerCase();
+    const next = a === 'on' ? true : (a === 'off' ? false : !isClipWatchEnabled());
+    setClipWatchEnabled(next);
+    return;
+  }
 
   if (cmd === '/undo') {
     closeModal('cmd-modal');
@@ -2425,5 +2547,161 @@ window.codeDeskGemini = {
   getInfo: () => ({ ...metaInfo, selectedFiles: [...selectedFiles] }),
   receivePatch: (rawText) => previewPatchText(rawText)
 };
+
+const CLIP_WATCH_STORAGE_KEY = 'code_desk_clip_watch';
+let lastClipHash = "";
+let dismissedClipHash = "";
+let clipPollInitialized = false;
+let clipPollInFlight = false;
+let clipPollEpoch = 0;
+let activeClipPayload = null;
+
+function isClipWatchEnabled() {
+  try {
+    return localStorage.getItem(CLIP_WATCH_STORAGE_KEY) !== '0';
+  } catch (e) {
+    return true;
+  }
+}
+
+function updateClipWatchBtn() {
+  const cb = document.getElementById('clip-watch-cb');
+  const wrap = document.getElementById('clip-watch-wrap');
+  const enabled = isClipWatchEnabled();
+  if (cb) cb.checked = enabled;
+  if (wrap) wrap.title = enabled ? t('tipClipWatchOn') : t('tipClipWatchOff');
+}
+
+function setClipWatchEnabled(enabled) {
+  clipPollEpoch += 1;
+  clipPollInFlight = false;
+  try {
+    localStorage.setItem(CLIP_WATCH_STORAGE_KEY, enabled ? '1' : '0');
+  } catch (e) {}
+  updateClipWatchBtn();
+  if (!enabled) {
+    hideClipFloat(false);
+    showToast(t('clipWatchDisabled'), 'info');
+  } else {
+    clipPollInitialized = false;
+    lastClipHash = '';
+    dismissedClipHash = '';
+    pollClipboardOnce();
+    showToast(t('clipWatchEnabled'), 'success');
+  }
+}
+
+function ensureClipFloatEl() {
+  let el = document.getElementById('clip-float');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'clip-float';
+    el.className = 'clip-float';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function hideClipFloat(rememberDismiss = false) {
+  if (rememberDismiss && activeClipPayload && activeClipPayload.hash) {
+    dismissedClipHash = activeClipPayload.hash;
+  } else if (rememberDismiss && lastClipHash) {
+    dismissedClipHash = lastClipHash;
+  }
+  activeClipPayload = null;
+  const el = document.getElementById('clip-float');
+  if (el) el.classList.remove('open');
+}
+
+function showClipFloat(data) {
+  activeClipPayload = data;
+  const el = ensureClipFloatEl();
+  const isSelect = data.kind === 'select';
+  const msg = isSelect
+    ? t('clipDetectedSelect', { count: data.count || 1 })
+    : t('clipDetectedPatch', { count: data.count || 1 });
+  const btnText = isSelect ? t('clipActionSelect') : t('clipActionPreview');
+
+  el.innerHTML = '';
+  const textSpan = document.createElement('span');
+  textSpan.className = 'clip-float-text';
+  textSpan.textContent = msg;
+
+  const actBtn = document.createElement('button');
+  actBtn.className = 'clip-float-act';
+  actBtn.textContent = btnText;
+  actBtn.onclick = async () => {
+    const raw = activeClipPayload ? activeClipPayload.text : '';
+    hideClipFloat(true);
+    if (!raw) return;
+    if (await tryHandleSelectCommand(raw)) return;
+    await previewPatchText(raw);
+  };
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'toast-close';
+  closeBtn.textContent = '×';
+  closeBtn.onclick = () => hideClipFloat(true);
+
+  el.appendChild(textSpan);
+  el.appendChild(actBtn);
+  el.appendChild(closeBtn);
+  el.classList.add('open');
+}
+
+async function pollClipboardOnce() {
+  if (!isClipWatchEnabled()) return;
+  if (document.hidden || clipPollInFlight) return;
+  if (document.querySelector('.modal-mask.open')) return;
+  const epoch = clipPollEpoch;
+  clipPollInFlight = true;
+  try {
+    const q = lastClipHash ? '?last_hash=' + encodeURIComponent(lastClipHash) : '';
+    const res = await fetch('/api/clipboard' + q);
+    if (epoch !== clipPollEpoch || !isClipWatchEnabled()) return;
+    if (!res.ok) return;
+    const data = await res.json();
+    if (epoch !== clipPollEpoch || !isClipWatchEnabled()) return;
+    if (!clipPollInitialized) {
+      clipPollInitialized = true;
+      lastClipHash = data.hash || '';
+      dismissedClipHash = lastClipHash;
+      return;
+    }
+    if (!data.changed) return;
+    lastClipHash = data.hash || '';
+    if (lastClipHash !== dismissedClipHash) {
+      dismissedClipHash = '';
+    }
+    if ((data.kind === 'patch' || data.kind === 'select') && data.hash && data.hash !== dismissedClipHash) {
+      showClipFloat(data);
+    } else if (data.kind === 'none') {
+      hideClipFloat(false);
+    }
+  } catch (e) {
+    // ignore transient errors
+  } finally {
+    if (epoch === clipPollEpoch) {
+      clipPollInFlight = false;
+    }
+  }
+}
+
+function startClipboardWatcher() {
+  updateClipWatchBtn();
+  pollClipboardOnce();
+  setInterval(pollClipboardOnce, 900);
+}
+
+window.addEventListener('focus', () => {
+  syncProjectThemeFromMeta();
+  pollClipboardOnce();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    syncProjectThemeFromMeta();
+    pollClipboardOnce();
+  }
+});
 
 init();

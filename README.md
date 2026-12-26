@@ -2,7 +2,7 @@
 
 English | [中文说明](#中文说明)
 
-A zero-dependency local code workbench built specifically for **browser sidebar AI assistants**—including **Chrome (Gemini Side Panel)** and **Microsoft Edge (Copilot Sidebar)**. **Use your existing web AI chat quota directly—no API key required.**
+A zero-dependency local code workbench built specifically for **browser sidebar AI assistants**—including **Chrome (Gemini Side Panel)** and **Microsoft Edge (Copilot Sidebar)**. **Harnesses the built-in page-reading power of your browser's native AI side panel for local AI coding—directly using your web chat quota, with no API key needed.**
 
 > *Let Google and Microsoft make sidebar AI smarter—Side Coder gives them an ever-better local workspace to work in.*
 
@@ -11,6 +11,14 @@ A zero-dependency local code workbench built specifically for **browser sidebar 
 ## Demo
 
 https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
+
+### Screenshots
+
+| Hub Launcher & Project Themes | Auto-Select Floating Bar |
+| :---: | :---: |
+| ![Hub Launcher](https://github.com/user-attachments/assets/cc3dd85e-c47c-48b5-aa74-686e0d5d3490) | ![Auto-Select Floating Bar](https://github.com/user-attachments/assets/04164855-f018-4707-a387-b2f8f66f668c) |
+| **Patch Detection Floating Bar** | **Colorized Diff Preview & Auto-Test** |
+| ![Patch Detection](https://github.com/user-attachments/assets/8c6525cd-a189-496e-9f36-459227d94236) | ![Diff Preview](https://github.com/user-attachments/assets/768babd4-86b8-4ac5-b7c7-2c2ac304e2cd) |
 
 ## Why Side Coder?
 
@@ -25,6 +33,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Full-DOM Multi-File View**: Select multiple files to concatenate with line numbers, lightweight syntax highlighting, and live character/token estimates.
 - **Built-in AI Collaboration Protocol**: Includes an inline protocol reference so sidebar AI can directly output `SEARCH / REPLACE`, `FULL`, `DELETE` patches, or `SELECT:` / `SELECT_ADD:` auto-selection commands.
 - **Global `Ctrl+V` to Diff / Select**: Copy an AI patch or file-selection block and press `Ctrl+V` anywhere on the page to open a colorized diff preview or auto-select files.
+- **Clipboard Auto-Detection Floating Bar**: Automatically detects patches or `SELECT` commands copied from the sidebar AI (filtered by current `PROJECT:`) and pops up a one-click floating bar in the corner—no need to switch focus or press `Ctrl+V`.
 - **Smart Patch Mismatch Diagnostics**: When a `SEARCH` block fails to match, reports all failed blocks in the file at once with the closest line number, exact diverging line/column, and snippet comparison—plus one-click "Copy Fix Prompt".
 - **Conflict Guard & Atomic Rollback**: Verifies file hashes before writing to block external modification conflicts; automatically rolls back partial writes on error.
 - **Auto-Backup, Trash & One-Click Undo**: Every write or delete creates a microsecond-stamped backup in `.code_desk_bak/` and moves deleted items to project trash (`/trash`), with one-click undo (`↩️`) and a standalone `rollback.py` recovery script.
@@ -36,7 +45,17 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
 - **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, and optional auto-restart after applying patches or saving code.
 - **Hub Launcher Dashboard (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) to view all registered projects, filter running instances, edit project descriptions, one-click start/open/stop, and add new projects with a native OS folder picker (Windows & macOS).
+- **Project Color Themes & Visual Sync**: 10 curated dark themes (Morandi & Gem/Neon) with 3 tint depths (light/medium/deep), synced across Hub cards, workbench sidebar, protocol header, and dynamic colored Favicon—with a global toggle in Hub.
+- **Built-in Help Docs (`❓` / `/help <topic>`)**: Cross-project help guides (`commands`, `git`, `server`) readable on demand by both humans and sidebar AI.
 - **Multi-Project Isolation & Aliases**: Auto-assigns stable ports (`50000–65000`), remembers `--name` aliases, and supports silent background mode (`--bg`).
+
+## Security Design
+
+- **Strictly Local**: Binds only to `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation; no cloud proxy or external telemetry.
+- **Human-in-the-Loop Confirmation**: AI cannot silently write to disk—every patch opens a colorized diff preview requiring explicit human approval.
+- **Cross-Project Paste Guard**: Patches and `SELECT` commands carry a `PROJECT:` header; pasting into the wrong project tab is strictly blocked on both frontend and backend.
+- **Conflict Guard & One-Click Rollback**: Verifies file hashes before writing, rolls back partial multi-file writes on failure, keeps microsecond-stamped backups in `.code_desk_bak/`, and provides one-click undo (`↩️`) plus standalone `rollback.py`.
+- **Local-Only Clipboard Auto-Detection**: Clipboard inspection runs strictly on your local machine, never saves clipboard history, requires `SESSION_TOKEN` authentication, only exposes content matching the current project's protocol (`PROJECT:` + `MODE:` / `SELECT:`), and can be turned off anytime via the bottom status bar toggle or `/clip off`.
 
 ## Command Palette Reference (`/` or `Ctrl+K`)
 
@@ -54,11 +73,14 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 | `/list` | View all registered `--name` projects, paths, and ports |
 | `/tree` | Toggle interactive tree / plain-text ASCII directory tree |
 | `/git` | Open the Git commit & push modal |
-| `/undo` / `/clear` / `/refresh` / `/msg` / `/help` | Undo, clear selection, refresh tree, notifications, help |
+| `/help [topic]` | Show command list, or open built-in docs (`/help commands`, `/help git`, `/help server`) |
+| `/undo` / `/clear` / `/refresh` / `/msg` | Undo, clear selection, refresh tree, notifications |
 
 ## Quick Start
 
 Requires Python 3.10+.
+
+- **One-Click Launch**: Double-click `start.bat` (Windows) or run `./start.sh` (macOS/Linux) to start the Hub in the background and open `127.0.0.1:49999`.
 
 ```bash
 # Recommended: Launch the Hub dashboard in background (http://127.0.0.1:49999)
@@ -94,7 +116,7 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 
 ## 中文说明
 
-专为**浏览器侧栏 AI** 打造的零依赖本地代码工作台，已实测适配 **Chrome（Gemini 侧栏）** 与 **Microsoft Edge（Copilot 侧栏）**。**直接使用网页端 AI 聊天额度，无需 API Key。**
+专为**浏览器侧栏 AI** 打造的零依赖本地代码工作台，已实测适配 **Chrome（Gemini 侧栏）** 与 **Microsoft Edge（Copilot 侧栏）**。**利用浏览器原生 AI 侧边栏强大的读页能力，实现本地项目网页端 AI 编程——直接使用网页端 AI 聊天额度，无需 API Key。**
 
 > *让 Google 和 Microsoft 负责把侧栏 AI 变得更聪明，Side Coder 负责给越来越聪明的它们，提供一个越来越顺手的工作环境。*
 
@@ -103,6 +125,14 @@ You can also run `/run python -m unittest discover -s tests -v` directly inside 
 ### 演示视频
 
 https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
+
+#### 界面截图
+
+| Hub 总控台与项目主题配色 | 复制指令秒弹「一键勾选」 |
+| :---: | :---: |
+| ![Hub 总控台](https://github.com/user-attachments/assets/cc3dd85e-c47c-48b5-aa74-686e0d5d3490) | ![一键勾选浮动条](https://github.com/user-attachments/assets/04164855-f018-4707-a387-b2f8f66f668c) |
+| **复制补丁秒弹「一键预览」** | **红绿 Diff 预览与自动测试** |
+| ![一键预览浮动条](https://github.com/user-attachments/assets/8c6525cd-a189-496e-9f36-459227d94236) | ![Diff 预览弹窗](https://github.com/user-attachments/assets/768babd4-86b8-4ac5-b7c7-2c2ac304e2cd) |
 
 ### 为什么做这个工具？
 
@@ -117,6 +147,7 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 - **多文件完整 DOM 展示**：勾选多个文件自动拼接，带行号、轻量语法高亮与实时字符/Token 估算。
 - **页面内置 AI 协议**：顶部自带格式规范，侧栏 AI 可直接输出 `SEARCH / REPLACE`、`FULL`、`DELETE` 补丁，或 `SELECT:` / `SELECT_ADD:` 自动选文件指令。
 - **全局 `Ctrl+V` 直达 Diff**：复制 AI 输出的补丁或选文件指令，在页面空白处按 `Ctrl+V` 直接弹出红绿 Diff 预览或自动勾选文件。
+- **剪贴板自动感应浮动条**：在右侧侧栏点击复制后，本机自动识别属于当前 `PROJECT:` 的补丁或 `SELECT` 指令，右下角秒弹「一键勾选 / 一键预览」浮动卡片，无需切焦点、不用按 `Ctrl+V`，单手即可完成协作。
 - **补丁失配精准定位诊断**：`SEARCH` 块匹配失败时，一次性报出单文件内所有失败位置，精确提示最接近行号、首个不一致的行/列及片段对比，支持一键「复制修复提示」。
 - **冲突保护与原子回滚**：写入前校验文件哈希拦截外部修改冲突；多文件写入中途异常时自动回滚已改文件，避免项目处于半修改状态。
 - **自动备份、回收站与一键撤销**：每次写入或删除自动备份至 `.code_desk_bak/`，删除文件移入项目回收站（`/trash`），支持一键撤销（`↩️`）及独立应急脚本 `rollback.py`。
@@ -128,11 +159,23 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 - **本地会话安全保护**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并在后端校验请求令牌与本机 `Origin`。
 - **常驻服务管理与自动重启（`🌐` / `/dev`）**：支持为每个项目配置启动命令与预览地址，实时查看输出日志并一键复制给 AI、新标签页打开预览，以及在应用补丁或保存代码后自动重启服务。
 - **Hub 总控台（`--hub`）**：固定端口的项目启动中心（默认 `http://127.0.0.1:49999`），可在浏览器中总览所有已注册项目与运行状态，支持「只看运行中」筛选、项目描述编辑、一键启停/打开，以及调用系统原生文件夹选择器（兼容 Windows/macOS）添加新项目。
+- **项目主题色与视觉联动**：内置 10 款暗色主题（莫兰迪 + 宝石霓虹）与 3 档染色深度（轻度/中度/浓郁），Hub 卡片、工作台目录树、协议标题栏与浏览器动态彩色 Favicon 实时联动，并支持在 Hub 顶部一键总开关。
+- **跨项目内置帮助文档（`❓` / `/help <主题>`）**：内置 `commands`、`git`、`server` 等使用指南，在任意项目中均可按需展开，方便人阅读或让侧栏 AI 直接读取后逐步指导操作。
 - **多项目隔离与别名管理**：自动在 `50000-65000` 分配固定端口，支持 `--name` 别名记忆与 `--bg` 后台静默运行。
+
+### 安全设计
+
+- **纯本地运行**：仅监听 `127.0.0.1`，每次启动生成随机 `SESSION_TOKEN` 并校验本机 `Origin`，无任何云端中转与遥测。
+- **人工确认落盘**：AI 无法静默改写本地文件，所有补丁必须先弹出红绿 Diff 预览，经人工确认后才会写入。
+- **跨项目防误贴拦截**：补丁与 `SELECT` 指令均携带 `PROJECT:` 标识，在错误的项目标签页中前后端双重强拦截，彻底避免改错仓库。
+- **冲突保护与一键回滚**：写入前校验文件哈希拦截外部冲突；多文件写入异常自动原子回滚；每次改动均自动备份至 `.code_desk_bak/`，支持一键撤销（`↩️`）及独立应急脚本 `rollback.py`。
+- **剪贴板本地隐私保护**：剪贴板自动感应仅在本机处理、不保存剪贴板历史、接口受 `SESSION_TOKEN` 会话令牌保护、仅将严格匹配当前项目协议（含 `PROJECT:` 与 `MODE:` / `SELECT:`）的内容提供给工作台，且可随时通过底部状态栏开关或 `/clip off` 关闭监听。
 
 ### 快速开始
 
 需要 Python 3.10+。
+
+- **一键启动**：Windows 双击 `start.bat`（macOS / Linux 运行 `./start.sh`）即可后台启动 Hub 并自动打开 `127.0.0.1:49999`。
 
 ```bash
 # 推荐：后台启动 Hub 总控台（默认 http://127.0.0.1:49999）

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Side Coder Hub</title>
+  <script src="/static/themes.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -40,6 +41,16 @@
       padding: 2px 7px;
       border-radius: 4px;
       font-weight: 600;
+    }
+    .version-badge {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #8e8e8e;
+      background: #1e1e1e;
+      border: 1px solid #353535;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-weight: 500;
     }
     .actions {
       display: flex;
@@ -93,11 +104,99 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s, background 0.15s;
+      position: relative;
+    }
+    .card.themed {
+      background: linear-gradient(135deg, var(--card-tint, transparent) 0%, #252526 70%);
+      border-color: var(--card-border, #333);
+      border-left: 3px solid var(--card-accent, #0e639c);
     }
     .card:hover { border-color: #4f4f4f; }
+    .card.themed:hover { border-color: var(--card-accent, #4f4f4f); }
     .card.running { border-color: #238636; }
+    .card.themed.running { border-color: var(--card-accent, #238636); }
     .card.missing { border-color: #9e6a03; border-style: dashed; }
+    .card-top-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .theme-dot-btn {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.28);
+      background: var(--dot-color, #6d9dc5);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+    .theme-dot-btn:hover {
+      background: var(--dot-color, #6d9dc5);
+      transform: scale(1.12);
+      border-color: rgba(255, 255, 255, 0.85);
+    }
+    .theme-popover {
+      position: fixed;
+      z-index: 150;
+      width: 248px;
+      background: #252526;
+      border: 1px solid #454545;
+      border-radius: 8px;
+      padding: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .theme-popover.open { display: flex; }
+    .popover-label {
+      font-size: 11px;
+      color: #9e9e9e;
+      margin-bottom: 5px;
+    }
+    .swatch-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+    .swatch-btn {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 6px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      justify-self: center;
+    }
+    .swatch-btn:hover { transform: scale(1.08); }
+    .swatch-btn.active {
+      border-color: #fff;
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+    }
+    .depth-pills {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .depth-pill {
+      background: #1e1e1e;
+      color: #ccc;
+      border: 1px solid #3c3c3c;
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-size: 12px;
+      justify-content: center;
+    }
+    .depth-pill:hover { background: #2d2d30; }
+    .depth-pill.active {
+      background: #0e639c;
+      border-color: #1177bb;
+      color: #fff;
+    }
     .card-top {
       display: flex;
       align-items: center;
@@ -284,6 +383,7 @@
     <div class="brand">
       <span>Side Coder</span>
       <span class="brand-tag">HUB</span>
+      <span class="version-badge" id="hub-version" style="display:none;"></span>
     </div>
     <div class="actions">
       <button onclick="openAddModal()" id="btn-add">+ 添加项目</button>
@@ -296,11 +396,15 @@
 
   <div class="container">
     <div class="section-head">
-      <div style="display:flex; align-items:center; gap:14px;">
+      <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
         <span id="summary-text">正在加载项目...</span>
         <label class="check-row" style="font-size:12px; color:#ccc;">
           <input type="checkbox" id="cb-only-running" onchange="toggleOnlyRunning(this.checked)" />
           <span id="lbl-only-running">只看运行中</span>
+        </label>
+        <label class="check-row" style="font-size:12px; color:#ccc;">
+          <input type="checkbox" id="cb-theme-enabled" checked onchange="toggleThemeEnabled(this.checked)" />
+          <span id="lbl-theme-enabled">项目配色</span>
         </label>
       </div>
       <span id="hub-port-text" style="font-family:Consolas,monospace;"></span>
@@ -348,6 +452,7 @@
     </div>
   </div>
 
+  <div class="theme-popover" id="theme-popover"></div>
   <div class="toast-box" id="toast-box"></div>
 
   <script>
@@ -374,6 +479,12 @@
         empty: '还没有注册任何项目，点击右上角「+ 添加项目」开始吧。',
         emptyRunning: '当前没有运行中的项目。',
         onlyRunning: '只看运行中',
+        themeEnabled: '项目配色',
+        themeDotTitle: '切换项目配色与染色深度',
+        morandiGroup: '莫兰迪暗色',
+        gemGroup: '宝石霓虹暗色',
+        depthLabel: '目录染色深度',
+        themeSaved: (n) => '已更新 ' + n + ' 的配色',
         openBtn: '↗ 打开',
         startBtn: '▶ 启动',
         starting: '启动中...',
@@ -417,6 +528,12 @@
         empty: 'No registered projects yet. Click "+ Add Project" to get started.',
         emptyRunning: 'No running projects.',
         onlyRunning: 'Running only',
+        themeEnabled: 'Project Colors',
+        themeDotTitle: 'Change project color & tint depth',
+        morandiGroup: 'Morandi Dark',
+        gemGroup: 'Gem & Neon Dark',
+        depthLabel: 'Sidebar Tint Depth',
+        themeSaved: (n) => 'Updated color for ' + n,
         openBtn: '↗ Open',
         startBtn: '▶ Start',
         starting: 'Starting...',
@@ -456,7 +573,9 @@
     let lang = localStorage.getItem('sidecoder_lang') === 'en' ? 'en' : 'zh';
     let projects = [];
     let onlyRunning = false;
+    let themeEnabled = true;
     let editingProject = null;
+    let popoverProject = null;
 
     function t(key, ...args) {
       const val = I18N[lang][key];
@@ -495,13 +614,115 @@
       document.getElementById('input-root').placeholder = t('phRoot');
       document.getElementById('input-desc').placeholder = t('phDesc');
       document.getElementById('lbl-only-running').textContent = t('onlyRunning');
+      document.getElementById('lbl-theme-enabled').textContent = t('themeEnabled');
       renderProjects();
+      if (popoverProject) renderThemePopover();
     }
 
     function toggleOnlyRunning(checked) {
       onlyRunning = Boolean(checked);
       renderProjects();
     }
+
+    async function toggleThemeEnabled(checked) {
+      themeEnabled = Boolean(checked);
+      if (!themeEnabled) closeThemePopover();
+      renderProjects();
+      try {
+        await fetch('/api/hub/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme_enabled: themeEnabled }),
+        });
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    function openThemePopover(name, evt) {
+      evt.stopPropagation();
+      if (popoverProject === name) {
+        closeThemePopover();
+        return;
+      }
+      popoverProject = name;
+      renderThemePopover();
+      const pop = document.getElementById('theme-popover');
+      pop.classList.add('open');
+      const rect = evt.currentTarget.getBoundingClientRect();
+      const popW = 248;
+      let left = rect.right - popW;
+      if (left < 12) left = 12;
+      if (left + popW > window.innerWidth - 12) left = window.innerWidth - popW - 12;
+      let top = rect.bottom + 8;
+      if (top + 220 > window.innerHeight) top = Math.max(12, rect.top - 220);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    }
+
+    function closeThemePopover() {
+      popoverProject = null;
+      const pop = document.getElementById('theme-popover');
+      if (pop) pop.classList.remove('open');
+    }
+
+    function renderThemePopover() {
+      const pop = document.getElementById('theme-popover');
+      const proj = projects.find(p => p.name === popoverProject);
+      if (!proj || !window.SideCoderThemes) {
+        closeThemePopover();
+        return;
+      }
+      const { THEMES, DEPTHS, resolveTheme, resolveDepth } = window.SideCoderThemes;
+      const curTheme = resolveTheme(proj.theme, proj.name);
+      const curDepth = resolveDepth(proj.depth);
+      const morandi = THEMES.filter(x => x.group === 'morandi');
+      const gem = THEMES.filter(x => x.group === 'gem');
+      const renderSwatches = (list) => list.map(item => {
+        const label = lang === 'en' ? item.nameEn : item.nameZh;
+        const active = item.id === curTheme.id ? ' active' : '';
+        return '<button type="button" class="swatch-btn' + active + '" style="background:' + item.accent + ';" title="' + escapeHtml(label) + '" onclick="selectProjectTheme(\'' + escapeHtml(proj.name) + '\', \'' + item.id + '\', \'' + curDepth.id + '\')"></button>';
+      }).join('');
+      const depthBtns = ['light', 'medium', 'deep'].map(did => {
+        const d = DEPTHS[did];
+        const label = lang === 'en' ? d.nameEn : d.nameZh;
+        const active = did === curDepth.id ? ' active' : '';
+        return '<button type="button" class="depth-pill' + active + '" onclick="selectProjectTheme(\'' + escapeHtml(proj.name) + '\', \'' + curTheme.id + '\', \'' + did + '\')">' + escapeHtml(label) + '</button>';
+      }).join('');
+      pop.innerHTML =
+        '<div><div class="popover-label">' + escapeHtml(t('morandiGroup')) + '</div><div class="swatch-row">' + renderSwatches(morandi) + '</div></div>' +
+        '<div><div class="popover-label">' + escapeHtml(t('gemGroup')) + '</div><div class="swatch-row">' + renderSwatches(gem) + '</div></div>' +
+        '<div><div class="popover-label">' + escapeHtml(t('depthLabel')) + '</div><div class="depth-pills">' + depthBtns + '</div></div>';
+    }
+
+    async function selectProjectTheme(name, themeId, depthId) {
+      const proj = projects.find(p => p.name === name);
+      if (proj) {
+        proj.theme = themeId;
+        proj.depth = depthId;
+      }
+      renderProjects();
+      renderThemePopover();
+      try {
+        const res = await fetch('/api/hub/projects/theme', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, theme: themeId, depth: depthId }),
+        });
+        const data = await res.json();
+        if (data.error) showToast(data.error, 'error');
+        else showToast(t('themeSaved', name), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const pop = document.getElementById('theme-popover');
+      if (pop && pop.classList.contains('open') && !pop.contains(e.target)) {
+        closeThemePopover();
+      }
+    });
 
     function toggleLang() {
       lang = lang === 'zh' ? 'en' : 'zh';
@@ -537,14 +758,27 @@
         const descHtml = p.description
           ? '<div class="card-desc" title="' + escapeHtml(p.description) + '">' + escapeHtml(p.description) + '</div>'
           : '';
+        let cardCls = 'card ' + (p.running ? 'running' : (p.exists ? '' : 'missing'));
+        let cardStyle = '';
+        let themeDotHtml = '';
+        if (themeEnabled && window.SideCoderThemes) {
+          const th = window.SideCoderThemes.resolveTheme(p.theme, p.name);
+          const dp = window.SideCoderThemes.resolveDepth(p.depth);
+          cardCls += ' themed';
+          cardStyle = ' style="--card-accent:' + th.accent + ';--card-tint:rgba(' + th.rgb + ',' + dp.cardBgAlpha + ');--card-border:rgba(' + th.rgb + ',' + dp.cardBorderAlpha + ');"';
+          themeDotHtml = '<button type="button" class="theme-dot-btn" style="--dot-color:' + th.accent + ';" title="' + escapeHtml(t('themeDotTitle')) + '" onclick="openThemePopover(\'' + safeName + '\', event)"></button>';
+        }
         return (
-          '<div class="card ' + (p.running ? 'running' : (p.exists ? '' : 'missing')) + '">' +
+          '<div class="' + cardCls + '"' + cardStyle + '>' +
             '<div class="card-top">' +
               '<div class="card-title">' +
                 '<span class="dot ' + dotCls + '"></span>' +
                 '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
               '</div>' +
-              '<span class="port-badge">:' + escapeHtml(p.port || '-') + '</span>' +
+              '<div class="card-top-right">' +
+                themeDotHtml +
+                '<span class="port-badge">:' + escapeHtml(p.port || '-') + '</span>' +
+              '</div>' +
             '</div>' +
             descHtml +
             '<div class="card-path">' + escapeHtml(p.root) + '</div>' +
@@ -779,6 +1013,14 @@
         const res = await fetch('/api/hub/meta');
         const meta = await res.json();
         document.getElementById('hub-port-text').textContent = `http://127.0.0.1:${meta.port}`;
+        if (meta.version) {
+          const vEl = document.getElementById('hub-version');
+          vEl.textContent = 'v' + meta.version;
+          vEl.style.display = '';
+        }
+        themeEnabled = meta.theme_enabled !== false;
+        const cb = document.getElementById('cb-theme-enabled');
+        if (cb) cb.checked = themeEnabled;
       } catch (e) {}
       await refreshProjects();
       setInterval(() => {
