@@ -225,6 +225,76 @@ class TestPatchAndIntegrity(unittest.TestCase):
         self.assertNotIn("b = 2", item["new_content"])
         self.assertIn("c = 30", item["new_content"])
 
+    def test_end_marker_detection_and_stripping(self):
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: hello.py\n"
+            "MODE: FULL\n"
+            "print('hi')\n"
+            "=== END ===\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        self.assertTrue(parsed["has_end_marker"])
+        self.assertEqual(parsed["operations"][0]["full_content"], "print('hi')")
+
+        raw_no_end = (
+            "PROJECT: demo-proj\n"
+            "FILE: hello.py\n"
+            "MODE: FULL\n"
+            "print('hi')\n"
+        )
+        parsed_no_end = side_server.parse_patch_payload(raw_no_end)
+        self.assertFalse(parsed_no_end["has_end_marker"])
+
+    def test_end_marker_only_valid_on_last_non_empty_line(self):
+        raw_trailing_text = (
+            "PROJECT: demo-proj\n"
+            "FILE: guide.md\n"
+            "MODE: FULL\n"
+            "第一段正文\n"
+            "=== END ===\n"
+            "这是一段额外说明\n"
+        )
+        parsed_trailing = side_server.parse_patch_payload(raw_trailing_text)
+        self.assertFalse(parsed_trailing["has_end_marker"])
+        self.assertIn("=== END ===", parsed_trailing["operations"][0]["full_content"])
+
+        raw_embedded = (
+            "PROJECT: demo-proj\n"
+            "FILE: guide.md\n"
+            "MODE: FULL\n"
+            "示例标记：\n"
+            "=== END ===\n"
+            "正文结束\n"
+            "=== END ===\n"
+            "\n"
+        )
+        parsed_embedded = side_server.parse_patch_payload(raw_embedded)
+        self.assertTrue(parsed_embedded["has_end_marker"])
+        self.assertEqual(
+            parsed_embedded["operations"][0]["full_content"],
+            "示例标记：\n=== END ===\n正文结束",
+        )
+
+    def test_unclosed_search_block_rejected(self):
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: a.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "x = 1\n"
+            "====\n"
+            "x = 2\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "y = 1\n"
+            "====\n"
+            "y = 2\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            side_server.parse_patch_payload(raw)
+        self.assertIn("unclosed SEARCH/REPLACE", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

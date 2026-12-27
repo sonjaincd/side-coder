@@ -12,6 +12,7 @@ import difflib
 import fnmatch
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -736,6 +737,21 @@ def parse_patch_payload(raw_text: str) -> dict:
     text = re.sub(r"^```[a-zA-Z0-9_-]*\n", "", text.strip())
     text = re.sub(r"\n```$", "", text.strip())
 
+    lines = text.split("\n")
+    last_non_empty_idx = -1
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip():
+            last_non_empty_idx = i
+            break
+
+    end_marker_re = re.compile(r"^={3,}\s*END(?:\s+PATCH)?\s*={3,}$", flags=re.IGNORECASE)
+    has_end_marker = (
+        last_non_empty_idx >= 0
+        and bool(end_marker_re.match(lines[last_non_empty_idx].strip()))
+    )
+    if has_end_marker:
+        text = "\n".join(lines[:last_non_empty_idx]).rstrip()
+
     proj_match = re.search(r"^PROJECT:\s*(.+)$", text, flags=re.MULTILINE)
     declared_project = proj_match.group(1).strip() if proj_match else None
 
@@ -777,6 +793,11 @@ def parse_patch_payload(raw_text: str) -> dict:
                 {"search": b.group(1), "replace": b.group(2) or ""}
                 for b in block_pattern.finditer(body)
             ]
+            search_starts = len(re.findall(r"^<{3,}\s*SEARCH[ \t]*$", body, flags=re.MULTILINE))
+            if search_starts > len(blocks):
+                raise ValueError(
+                    f"File {file_path} has an unclosed SEARCH/REPLACE block; the patch appears truncated or incomplete."
+                )
             if not blocks:
                 raise ValueError(f"File {file_path} is in PATCH mode, but no valid SEARCH/REPLACE block was found.")
             operations.append({
@@ -786,7 +807,7 @@ def parse_patch_payload(raw_text: str) -> dict:
                 "blocks": blocks
             })
 
-    return {"project": declared_project, "operations": operations}
+    return {"project": declared_project, "operations": operations, "has_end_marker": has_end_marker}
 
 
 def apply_single_block(content: str, search: str, replace: str) -> str:
@@ -1076,6 +1097,7 @@ def preview_operations(raw_text: str) -> dict:
         "declared_project": declared_project or "",
         "project_mismatch": bool(project_warning),
         "project_warning": project_warning,
+        "has_end_marker": bool(parsed.get("has_end_marker", False)),
         "items": results
     }
 
@@ -2264,13 +2286,53 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, status=400)
             return
 
+        if parsed.path == "/api/raw":
+            qs = parse_qs(parsed.query)
+            rel = qs.get("path", [""])[0]
+            try:
+                if is_sensitive_file(rel):
+                    self.send_error(403, "Blocked reading sensitive file")
+                    return
+                target = safe_resolve(rel)
+                if not target.is_file():
+                    self.send_error(404, f"File not found: {rel}")
+                    return
+                suffix = target.suffix.lower()
+                if suffix not in (IMAGE_LIST_SUFFIXES | {".svg"}):
+                    self.send_error(403, "Only image files are served via /api/raw")
+                    return
+                if target.stat().st_size > MAX_IMAGE_LIST_SIZE:
+                    self.send_error(413, "Image file too large")
+                    return
+                data = target.read_bytes()
+                ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                if suffix == ".webp":
+                    ctype = "image/webp"
+                elif suffix == ".svg":
+                    ctype = "image/svg+xml"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as e:
+                self.send_error(400, str(e))
+            return
+
         if parsed.path == "/api/file":
             qs = parse_qs(parsed.query)
             rel = qs.get("path", [""])[0]
             try:
                 target = safe_resolve(rel)
                 content = read_text_file(rel)
-                self._send_json({"path": rel, "content": content, "base_hash": calc_file_hash(target)})
+                payload = {"path": rel, "content": content, "base_hash": calc_file_hash(target)}
+                if target.is_file() and target.suffix.lower() in IMAGE_LIST_SUFFIXES:
+                    st_size = target.stat().st_size
+                    payload["is_image"] = True
+                    payload["size_bytes"] = st_size
+                    payload["size_label"] = _format_size(st_size)
+                self._send_json(payload)
             except Exception as e:
                 self._send_json({"error": str(e)}, status=400)
             return

@@ -10,10 +10,24 @@ const editDrafts = new Map();
 let pendingChanges = [];
 let pendingPatchProject = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
+const MARKDOWN_EXTS = ['.md', '.markdown'];
 const BINARY_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
 function isBinaryImageFile(filePath) {
   const lower = String(filePath || '').toLowerCase();
   return BINARY_IMAGE_EXTS.some(ext => lower.endsWith(ext));
+}
+function isMarkdownFile(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return MARKDOWN_EXTS.some(ext => lower.endsWith(ext));
+}
+
+const VIEWER_MODULES = [
+  { exts: BINARY_IMAGE_EXTS, loader: () => import('/static/viewers/image.js') },
+];
+
+function getViewerModule(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return VIEWER_MODULES.find(v => v.exts.some(ext => lower.endsWith(ext))) || null;
 }
 
 const _origFetch = window.fetch.bind(window);
@@ -849,6 +863,7 @@ async function renderCodeView() {
     return;
   }
   const parts = [];
+  const viewerMounts = [];
   let totalChars = 0;
   for (const f of selectedFiles) {
     let data;
@@ -857,6 +872,23 @@ async function renderCodeView() {
       data = await res.json();
     } catch (e) {
       data = { error: e.message || t('netReqFail') };
+    }
+    const viewer = !data.error ? getViewerModule(f) : null;
+    if (viewer) {
+      const mountIdx = viewerMounts.length;
+      const tag = data.size_label ? `image · ${data.size_label}` : 'image';
+      viewerMounts.push({ idx: mountIdx, file: f, viewer, data });
+      parts.push(`
+        <div class="code-block" data-file="${escapeHtml(f)}">
+          <div class="code-header">
+            <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(tag)}) ===</span>
+          </div>
+          <div class="viewer-mount" data-viewer-idx="${mountIdx}">
+            <div class="muted" style="padding:14px;">Loading viewer...</div>
+          </div>
+        </div>
+      `);
+      continue;
     }
     const content = data.error ? t('readErrTag', { err: data.error }) : data.content;
     if (!data.error) totalChars += content.length;
@@ -889,24 +921,46 @@ async function renderCodeView() {
         </div>
       `);
     } else {
-      const rendered = data.error
-        ? escapeHtml(content)
-        : highlightCode(f, content);
       const editBtnHtml = (data.error || isBinaryImage)
         ? ''
         : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button></div>`;
-      parts.push(`
-        <div class="${blockCls}" data-file="${escapeHtml(f)}">
-          <div class="code-header">
-            <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(t('lineCountTag', { count: lineCount }))}) ===</span>
-            ${editBtnHtml}
+      if (isReading && isMarkdownFile(f) && !data.error) {
+        const mountIdx = viewerMounts.length;
+        viewerMounts.push({
+          idx: mountIdx,
+          file: f,
+          viewer: { loader: () => import('/static/viewers/markdown.js') },
+          data,
+          content,
+        });
+        parts.push(`
+          <div class="${blockCls}" data-file="${escapeHtml(f)}">
+            <div class="code-header">
+              <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(t('lineCountTag', { count: lineCount }))}) ===</span>
+              ${editBtnHtml}
+            </div>
+            <div class="viewer-mount" data-viewer-idx="${mountIdx}">
+              <div class="muted" style="padding:14px;">Loading viewer...</div>
+            </div>
           </div>
-          <div class="code-wrap">
-            <pre class="code-gutter">${gutter}</pre>
-            <pre class="code-body">${rendered}</pre>
+        `);
+      } else {
+        const rendered = data.error
+          ? escapeHtml(content)
+          : highlightCode(f, content);
+        parts.push(`
+          <div class="${blockCls}" data-file="${escapeHtml(f)}">
+            <div class="code-header">
+              <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(t('lineCountTag', { count: lineCount }))}) ===</span>
+              ${editBtnHtml}
+            </div>
+            <div class="code-wrap">
+              <pre class="code-gutter">${gutter}</pre>
+              <pre class="code-body">${rendered}</pre>
+            </div>
           </div>
-        </div>
-      `);
+        `);
+      }
     }
   }
   const estTokens = Math.round(totalChars / 3.5);
@@ -928,11 +982,109 @@ async function renderCodeView() {
   }
   view.innerHTML = parts.join('');
   bindInlineEditEvents(view);
+  for (const m of viewerMounts) {
+    const mountEl = view.querySelector(`.viewer-mount[data-viewer-idx="${m.idx}"]`);
+    if (!mountEl) continue;
+    m.viewer.loader().then(mod => {
+      if (mod && typeof mod.render === 'function') {
+        mod.render(mountEl, {
+          path: m.file,
+          content: m.content ?? (m.data && m.data.content) ?? '',
+          rawUrl: '/api/raw?path=' + encodeURIComponent(m.file),
+          sizeLabel: m.data.size_label || '',
+          sizeBytes: m.data.size_bytes || 0,
+          onNavigate: (targetPath, hash) => openLinkedFile(targetPath, hash),
+        });
+      }
+    }).catch(err => {
+      mountEl.innerHTML = `<div class="err-box" style="margin:10px;">${escapeHtml(err.message || 'Viewer load failed')}</div>`;
+    });
+  }
+}
+
+async function openLinkedFile(targetPath, hash = '') {
+  const norm = String(targetPath || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+  if (!norm) return;
+  if (!allFiles.includes(norm)) {
+    showToast(t('selectNotFound', { missing: ': ' + norm }), 'warn');
+    return;
+  }
+  const needRender = !selectedFiles.includes(norm);
+  if (needRender) {
+    selectedFiles.push(norm);
+    const segs = norm.split('/');
+    for (let i = 1; i < segs.length; i++) {
+      collapsedDirs.delete(segs.slice(0, i).join('/'));
+    }
+    if (isMarkdownFile(norm)) {
+      readingModeFiles.add(norm);
+      saveReadingModeFiles();
+    }
+    renderFileList();
+    await renderCodeView();
+  }
+  const view = document.getElementById('code-view');
+  const block = view && view.querySelector(`.code-block[data-file="${CSS.escape(norm)}"]`);
+  if (!block) return;
+  if (hash && isMarkdownFile(norm) && !editingFiles.has(norm)) {
+    if (readingModeFiles.has(norm)) {
+      setTimeout(async () => {
+        try {
+          const mod = await import('/static/viewers/markdown.js');
+          if (!mod.scrollToAnchor(block, hash)) {
+            block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        } catch (e) {
+          block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+    } else {
+      try {
+        const mod = await import('/static/viewers/markdown.js');
+        const bodyEl = block.querySelector('.code-body');
+        if (bodyEl && typeof mod.slugifyHeading === 'function') {
+          let target = String(hash).replace(/^#/, '');
+          try { target = decodeURIComponent(target); } catch (e) {}
+          const normTarget = mod.slugifyHeading(target) || target.toLowerCase();
+          const lines = (bodyEl.textContent || '').replace(/\r\n/g, '\n').split('\n');
+          const counts = new Map();
+          let matchLine = -1;
+          for (let i = 0; i < lines.length; i++) {
+            const m = lines[i].trim().match(/^#{1,6}\s+(.+)$/);
+            if (!m) continue;
+            const base = mod.slugifyHeading(m[1].trim());
+            if (!base) continue;
+            const c = counts.get(base) || 0;
+            counts.set(base, c + 1);
+            const slug = c === 0 ? base : `${base}-${c}`;
+            if (slug === target || slug === normTarget || slug.toLowerCase() === target.toLowerCase()) {
+              matchLine = i;
+              break;
+            }
+          }
+          if (matchLine >= 0) {
+            const lineHeight = parseFloat(getComputedStyle(bodyEl).lineHeight) || 20;
+            const mainEl = document.querySelector('main');
+            const rect = bodyEl.getBoundingClientRect();
+            const mainRect = mainEl ? mainEl.getBoundingClientRect() : { top: 0 };
+            if (mainEl) {
+              const targetTop = mainEl.scrollTop + (rect.top - mainRect.top) + matchLine * lineHeight - 16;
+              mainEl.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+              return;
+            }
+          }
+        }
+      } catch (e) {}
+      block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } else {
+    block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 function bindInlineEditEvents(view) {
   view.querySelectorAll('.btn-toggle-read').forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const f = btn.dataset.file;
       const block = btn.closest('.code-block');
       if (!block) return;
@@ -940,6 +1092,10 @@ function bindInlineEditEvents(view) {
       if (nowReading) readingModeFiles.add(f);
       else readingModeFiles.delete(f);
       saveReadingModeFiles();
+      if (isMarkdownFile(f)) {
+        await renderCodeView();
+        return;
+      }
       block.classList.toggle('reading-mode', nowReading);
       btn.innerHTML = `${nowReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(nowReading ? t('btnCodeMode') : t('btnReadingMode'))}</span>`;
       btn.title = nowReading ? t('tipToggleCode') : t('tipToggleReading');
@@ -1110,9 +1266,20 @@ async function previewPatchText(rawText) {
   let html = '';
   let hasError = false;
   const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
+  const missingEndMarker = data.has_end_marker === false;
   const failedLines = [];
   if (data.project_warning) {
     html += `<div class="err-box">${escapeHtml(data.project_warning)}</div>`;
+  }
+  if (missingEndMarker) {
+    html += `
+      <div class="warn-box" style="display:flex; flex-direction:column; gap:8px;">
+        <span>${escapeHtml(t('patchIncompleteWarn'))}</span>
+        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12px;">
+          <input type="checkbox" id="diff-force-incomplete-cb" onchange="updateApplyBtnState()">
+          <span>${escapeHtml(t('patchIncompleteOverride'))}</span>
+        </label>
+      </div>`;
   }
 
   for (const item of data.items) {
@@ -1158,8 +1325,18 @@ async function previewPatchText(rawText) {
   }
   body.innerHTML = html;
   updateAutoTestBtn();
-  document.getElementById('apply-btn').disabled = projectMismatch || hasError || pendingChanges.length === 0;
+  window.__DIFF_APPLY_BLOCKED__ = projectMismatch || hasError || pendingChanges.length === 0;
+  window.__DIFF_MISSING_END__ = missingEndMarker;
+  updateApplyBtnState();
   document.getElementById('diff-modal').classList.add('open');
+}
+
+function updateApplyBtnState() {
+  const btn = document.getElementById('apply-btn');
+  if (!btn) return;
+  const forceCb = document.getElementById('diff-force-incomplete-cb');
+  const blockedByEnd = Boolean(window.__DIFF_MISSING_END__) && !(forceCb && forceCb.checked);
+  btn.disabled = Boolean(window.__DIFF_APPLY_BLOCKED__) || blockedByEnd;
 }
 
 async function copyPatchFixPrompt() {
