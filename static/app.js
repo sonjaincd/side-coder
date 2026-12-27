@@ -10,6 +10,11 @@ const editDrafts = new Map();
 let pendingChanges = [];
 let pendingPatchProject = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
+const BINARY_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
+function isBinaryImageFile(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return BINARY_IMAGE_EXTS.some(ext => lower.endsWith(ext));
+}
 
 const _origFetch = window.fetch.bind(window);
 window.fetch = (input, init = {}) => {
@@ -29,10 +34,12 @@ let messageHistory = [];
 let metaInfo = {
   version: "",
   project: "",
+  project_version: "0.1.0",
   root: "",
   theme_enabled: true,
   theme: "",
   depth: "light",
+  lang: "auto",
   auto_test_enabled: false,
   auto_test_cmd: "",
   dev_server_cmd: "",
@@ -73,10 +80,28 @@ async function syncProjectThemeFromMeta() {
       metaInfo.theme_enabled !== latest.theme_enabled ||
       metaInfo.theme !== latest.theme ||
       metaInfo.depth !== latest.depth;
+    const prevLang = getLang();
     metaInfo.theme_enabled = latest.theme_enabled;
     metaInfo.theme = latest.theme;
     metaInfo.depth = latest.depth;
+    if (latest.project_version) {
+      metaInfo.project_version = latest.project_version;
+    }
+    if (latest.lang === 'zh' || latest.lang === 'en' || latest.lang === 'auto') {
+      metaInfo.lang = latest.lang;
+      setLang(latest.lang);
+    }
     if (changed) applyProjectTheme();
+    updateProjectVersionBadge();
+    if (getLang() !== prevLang) {
+      applyI18n();
+      updateProjectVersionBadge();
+      updateAutoTestBtn();
+      renderProtocolBox();
+      renderFileList();
+      renderProjectTree();
+      renderCodeView();
+    }
   } catch (e) {
     // ignore transient network errors on background tab focus
   } finally {
@@ -94,18 +119,15 @@ let lastDevStatus = null;
 async function init() {
   const res = await fetch('/api/meta');
   metaInfo = await res.json();
-  document.title = `Side Coder - ${metaInfo.project}`;
+  document.title = `${metaInfo.project} - Side Coder`;
   document.getElementById('proj-name').textContent = metaInfo.project;
   document.getElementById('proj-root').textContent = metaInfo.root;
-  if (metaInfo.version) {
-    const vEl = document.getElementById('proj-version');
-    if (vEl) {
-      vEl.textContent = 'v' + metaInfo.version;
-      vEl.style.display = '';
-    }
+  if (metaInfo.lang === 'zh' || metaInfo.lang === 'en' || metaInfo.lang === 'auto') {
+    setLang(metaInfo.lang);
   }
   applyProjectTheme();
   applyI18n();
+  updateProjectVersionBadge();
   initAsideResizer();
   loadReadingModeFiles();
   updateAutoTestBtn();
@@ -117,6 +139,14 @@ async function init() {
   renderProtocolBox();
   await refreshFiles();
   startClipboardWatcher();
+}
+
+function updateProjectVersionBadge() {
+  const vEl = document.getElementById('proj-version');
+  if (!vEl) return;
+  const ver = metaInfo.project_version || '0.1.0';
+  vEl.textContent = t('projectVersionBadge', { version: ver });
+  vEl.style.display = '';
 }
 
 function initAsideResizer() {
@@ -407,15 +437,6 @@ function toggleProtocol() {
   setProtocolCollapsed(!el.classList.contains('collapsed'));
 }
 
-async function copyProtocol() {
-  try {
-    await navigator.clipboard.writeText(getProtocolText());
-    showToast(t('protoCopied'), 'success');
-  } catch (e) {
-    showToast(t('copyFailManual'), 'error');
-  }
-}
-
 function buildAsciiTree(files, dirs) {
   const root = buildFileTree(files, dirs);
   const lines = [`${metaInfo.project || 'project'}/`];
@@ -592,6 +613,7 @@ const TREE_ICONS = {
   codeMode: '<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
   link: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
   user: '<svg class="ui-ico" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  clipboard: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>',
 };
 
 function getFileIcon(filename) {
@@ -813,7 +835,9 @@ async function clearSelection() {
 async function renderCodeView() {
   const view = document.getElementById('code-view');
   const statsEl = document.getElementById('sel-stats');
-  if (selectedFiles.length > 0 && prevSelectedCount === 0) {
+  if (selectedFiles.length === 0) {
+    setProtocolCollapsed(false);
+  } else if (prevSelectedCount === 0) {
     setProtocolCollapsed(true);
   }
   prevSelectedCount = selectedFiles.length;
@@ -844,7 +868,8 @@ async function renderCodeView() {
       ? `<button class="secondary btn-toggle-read" data-file="${escapeHtml(f)}" title="${escapeHtml(isReading ? t('tipToggleCode') : t('tipToggleReading'))}">${isReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(isReading ? t('btnCodeMode') : t('btnReadingMode'))}</span></button>`
       : '';
     const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
-    const isEditing = !data.error && editingFiles.has(f);
+    const isBinaryImage = isBinaryImageFile(f);
+    const isEditing = !data.error && !isBinaryImage && editingFiles.has(f);
     if (isEditing) {
       const draftObj = editDrafts.get(f);
       const draftVal = draftObj ? draftObj.content : content;
@@ -867,7 +892,7 @@ async function renderCodeView() {
       const rendered = data.error
         ? escapeHtml(content)
         : highlightCode(f, content);
-      const editBtnHtml = data.error
+      const editBtnHtml = (data.error || isBinaryImage)
         ? ''
         : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button></div>`;
       parts.push(`
@@ -970,6 +995,10 @@ function bindInlineEditEvents(view) {
 }
 
 async function saveInlineEdit(filePath) {
+  if (isBinaryImageFile(filePath)) {
+    showToast(t('saveFail', { err: 'Binary image files cannot be edited as text.' }), 'error');
+    return;
+  }
   const ta = document.querySelector(`textarea.code-editor[data-file="${CSS.escape(filePath)}"]`);
   if (!ta) return;
   const res = await fetch('/api/apply', {
@@ -1083,7 +1112,7 @@ async function previewPatchText(rawText) {
   const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
   const failedLines = [];
   if (data.project_warning) {
-    html += `<div class="err-box">🚫 ${escapeHtml(data.project_warning)}</div>`;
+    html += `<div class="err-box">${escapeHtml(data.project_warning)}</div>`;
   }
 
   for (const item of data.items) {
@@ -1666,7 +1695,7 @@ async function submitGitAction(shouldPush) {
 }
 
 async function tryHandleSelectCommand(rawText) {
-  if (/^FILE:\s*.+/m.test(rawText)) return false;
+  if (/^(?:===+\s*)?FILE:\s*.+/m.test(rawText)) return false;
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   let mode = '';
   let startIdx = -1;
@@ -1692,7 +1721,7 @@ async function tryHandleSelectCommand(rawText) {
   if (!mode) return false;
 
   if (projWarn) {
-    showToast(`🚫 ${projWarn}`, 'error');
+    showToast(projWarn, 'error');
     return true;
   }
 
@@ -1794,7 +1823,7 @@ document.addEventListener('paste', (e) => {
     return;
   }
   const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-  if (!/^(?:FILE|SELECT|SELECT_ADD):/m.test(text)) {
+  if (!/^(?:(?:===+\s*)?FILE|SELECT|SELECT_ADD):/m.test(text)) {
     return;
   }
   e.preventDefault();
@@ -2112,6 +2141,50 @@ function updateDevBtn(status) {
   }
 }
 
+function normalizeDevUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  const portOnly = val.match(/^:?(\d{2,5})(\/.*)?$/);
+  if (portOnly) {
+    return `http://127.0.0.1:${portOnly[1]}${portOnly[2] || ''}`;
+  }
+  return `http://${val}`;
+}
+
+function updateDevCmdHint() {
+  const hintEl = document.getElementById('dev-cmd-hint');
+  if (!hintEl) return;
+  const cmd = (document.getElementById('dev-cmd-input')?.value || '').trim();
+  if (!cmd) {
+    hintEl.style.display = 'none';
+    hintEl.textContent = '';
+    return;
+  }
+  if (/\.md(?:\s|$|["'])/i.test(cmd)) {
+    hintEl.textContent = t('devCmdHintDoc');
+    hintEl.style.display = 'block';
+  } else if (/(?:\.(?:bat|cmd|sh)(?:\s|$|["'])|^\s*start\s+|\bcmd\s+\/k\b|\bnohup\s+)/i.test(cmd)) {
+    hintEl.textContent = t('devCmdHintScript');
+    hintEl.style.display = 'block';
+  } else {
+    hintEl.style.display = 'none';
+    hintEl.textContent = '';
+  }
+}
+
+async function copyDevAskAiPrompt() {
+  const cmd = (document.getElementById('dev-cmd-input')?.value || '').trim();
+  const cmdLine = cmd ? t('devAskAiCmdLine', { cmd }) : '';
+  const text = t('devAskAiPrompt', { project: metaInfo.project || 'project', cmdLine });
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(t('devAskAiCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
 function syncDevPinHubState() {
   const cmd = (document.getElementById('dev-cmd-input')?.value || '').trim();
   const url = (document.getElementById('dev-url-input')?.value || '').trim();
@@ -2136,6 +2209,7 @@ function syncDevPinHubState() {
   if (startBtn) {
     startBtn.disabled = isRunning || !hasCmd;
   }
+  updateDevCmdHint();
 }
 
 function renderDevModalState(status, syncInputs = false) {
@@ -2222,7 +2296,9 @@ async function openDevModal() {
 
 async function saveDevConfig(silent = false) {
   const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
-  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const urlEl = document.getElementById('dev-url-input');
+  const url = normalizeDevUrl(urlEl?.value || '');
+  if (urlEl && url !== (urlEl.value || '').trim()) urlEl.value = url;
   const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
   const pin_hub = Boolean(command && document.getElementById('dev-pin-hub-cb')?.checked);
   try {
@@ -2247,7 +2323,9 @@ async function saveDevConfig(silent = false) {
 
 async function startDevServerAction() {
   const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
-  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const urlEl = document.getElementById('dev-url-input');
+  const url = normalizeDevUrl(urlEl?.value || '');
+  if (urlEl && url !== (urlEl.value || '').trim()) urlEl.value = url;
   const auto_restart = Boolean(document.getElementById('dev-auto-restart-cb')?.checked);
   const pin_hub = Boolean(document.getElementById('dev-pin-hub-cb')?.checked);
   try {
@@ -2308,12 +2386,12 @@ async function stopDevServerAction() {
 }
 
 function openDevUrl() {
-  const url = (document.getElementById('dev-url-input')?.value || metaInfo.dev_server_url || '').trim();
-  if (!url) {
+  const raw = (document.getElementById('dev-url-input')?.value || metaInfo.dev_server_url || '').trim();
+  const fullUrl = normalizeDevUrl(raw);
+  if (!fullUrl) {
     showToast(t('devUrlEmpty'), 'warn');
     return;
   }
-  const fullUrl = /^https?:\/\//i.test(url) ? url : `http://${url}`;
   window.open(fullUrl, '_blank', 'noopener');
 }
 
@@ -2479,7 +2557,17 @@ async function runCmdPalette(raw) {
   if (cmd === '/lang' || cmd === 'lang') {
     const target = arg ? arg.toLowerCase() : (getLang() === 'zh' ? 'en' : 'zh');
     const next = setLang(target);
+    const saveVal = (target === 'zh' || target === 'en' || target === 'auto') ? target : next;
+    metaInfo.lang = saveVal;
+    try {
+      await fetch('/api/lang', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang: saveVal }),
+      });
+    } catch (e) {}
     applyI18n();
+    updateProjectVersionBadge();
     updateAutoTestBtn();
     renderProtocolBox();
     renderFileList();
@@ -2590,7 +2678,7 @@ async function runCmdPalette(raw) {
       const rows = items.map(it => `<div class="cmd-proj">
           <div class="cmd-proj-top" style="justify-content:space-between;">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <span class="cmd-key">${it.is_dir ? '📁 ' : '📄 '}${escapeHtml(it.path)}</span>
+              <span class="cmd-key" style="display:inline-flex; align-items:center; gap:5px;">${it.is_dir ? TREE_ICONS.folder : TREE_ICONS.file}<span>${escapeHtml(it.path)}</span></span>
             </div>
             <div style="display:flex; gap:6px;">
               <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="restoreTrashById('${escapeHtml(it.id)}', '${escapeHtml(it.path).replace(/'/g, "\\'")}')">${escapeHtml(t('btnRestore'))}</button>
@@ -2854,7 +2942,10 @@ function showClipFloat(data) {
   el.innerHTML = '';
   const textSpan = document.createElement('span');
   textSpan.className = 'clip-float-text';
-  textSpan.textContent = msg;
+  textSpan.style.display = 'inline-flex';
+  textSpan.style.alignItems = 'center';
+  textSpan.style.gap = '6px';
+  textSpan.innerHTML = `${TREE_ICONS.clipboard}<span>${escapeHtml(msg)}</span>`;
 
   const actBtn = document.createElement('button');
   actBtn.className = 'clip-float-act';

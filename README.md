@@ -14,11 +14,11 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 
 ### Screenshots
 
-| Hub Launcher & Project Themes | Auto-Select Floating Bar |
+| Hub Launcher & Project Themes | Dev Server & Ask AI Setup |
 | :---: | :---: |
-| ![Hub Launcher](https://github.com/user-attachments/assets/cc3dd85e-c47c-48b5-aa74-686e0d5d3490) | ![Auto-Select Floating Bar](https://github.com/user-attachments/assets/04164855-f018-4707-a387-b2f8f66f668c) |
-| **Patch Detection Floating Bar** | **Colorized Diff Preview & Auto-Test** |
-| ![Patch Detection](https://github.com/user-attachments/assets/8c6525cd-a189-496e-9f36-459227d94236) | ![Diff Preview](https://github.com/user-attachments/assets/768babd4-86b8-4ac5-b7c7-2c2ac304e2cd) |
+| ![Hub Launcher](docs/screenshots/2026-12-26%20205204.png) | ![Dev Server & Ask AI](docs/screenshots/2026-12-26%20205142.png) |
+| **Add Project with Native Folder Picker** | **Dev Server Script Guard & Ask AI** |
+| ![Add Project](docs/screenshots/2026-12-26%20200349.png) | ![Dev Server Notice](docs/screenshots/2026-12-26%20204638.png) |
 
 ## Why Side Coder?
 
@@ -36,18 +36,18 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Clipboard Auto-Detection Floating Bar**: Automatically detects patches or `SELECT` commands copied from the sidebar AI (filtered by current `PROJECT:`) and pops up a one-click floating bar in the corner—no need to switch focus or press `Ctrl+V`.
 - **Smart Patch Mismatch Diagnostics**: When a `SEARCH` block fails to match, reports all failed blocks in the file at once with the closest line number, exact diverging line/column, and snippet comparison—plus one-click "Copy Fix Prompt".
 - **Conflict Guard & Atomic Rollback**: Verifies file hashes before writing to block external modification conflicts; automatically rolls back partial writes on error.
-- **Auto-Backup, Trash & One-Click Undo**: Every write or delete creates a microsecond-stamped backup in `.code_desk_bak/` and moves deleted items to project trash (`/trash`), with one-click undo (`↩️`) and a standalone `rollback.py` recovery script.
+- **Auto-Backup, Trash & One-Click Undo**: Every write or delete creates a microsecond-stamped backup in `.code_desk_bak/` and moves deleted items to project trash (`/trash`), with one-click undo (`/undo`) and a standalone `rollback.py` recovery script.
 - **Command Palette (`/` or `Ctrl+K`)**: Keyboard-navigable palette for running commands, tailing logs, managing context snapshots, switching language, and more.
 - **Run, Auto-Test & Log Loop (`/run`, `/log`)**: Run project commands (30s timeout, tail-200-line cap) or inspect log tails with status-colored output cards. Supports auto-testing after saves/applies and one-click **Rerun** directly from failed entries in the Notifications panel.
 - **Plain-Text Directory Tree (`/tree`)**: Toggle between the interactive file tree and a full ASCII directory tree for AI visibility.
-- **Git Commit & Push with Safety Guards (`🚀` / `/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push. Includes pre-commit guards that auto-uncheck sensitive or large (>10MB) files, offer one-click `.gitignore` creation/completion, and prompt to configure missing Git author identity.
+- **Git Commit & Push with Safety Guards (`/git`)**: Automatically excludes `.code_desk_bak/`, trash, and `.code_desk.json`; supports per-file selective commits (`--only`) and one-click push. Includes pre-commit guards that auto-uncheck sensitive or large (>10MB) files, offer one-click `.gitignore` creation/completion, and prompt to configure missing Git author identity.
 - **One-Click Clean Source ZIP Export (`/export`)**: Package the current project into a clean release ZIP in the project root, automatically excluding `.git`, backups, trash, local configs, sensitive files, root-level ZIPs, and `.gitignore` rules.
 - **Lightweight Inline Editing**: Edit multiple files simultaneously (`Tab` indent, `Ctrl+S` save) with automatic unsaved draft warnings.
 - **Local Session Security**: Listens strictly on `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation.
-- **Dev Server Manager & Auto-Restart (`🌐` / `/dev`)**: Manage long-running project servers with per-project start commands and preview URLs, live log tailing with one-click copy for AI, new-tab preview, optional auto-restart after applying patches or saving code, and one-click pinning to the Hub **Apps** tab.
+- **Dev Server Manager & Auto-Restart (`/dev`)**: Manage long-running project servers with per-project start commands, port shorthand auto-completion (e.g. `8000` → `http://127.0.0.1:8000`), script-command guards, one-click **Ask AI** setup, live log tailing with one-click copy for AI, new-tab preview, optional auto-restart after applying patches or saving code, and one-click pinning to the Hub **Apps** tab.
 - **Hub Launcher Dashboard & Standalone Apps Tab (`--hub`)**: A fixed-port control panel (default `http://127.0.0.1:49999`) with dedicated **Projects** and **Apps** tabs (customizable default landing tab). Manage all registered projects with a native OS folder picker (Windows & macOS), or launch, open, and stop pinned web apps directly from the Hub without opening the code workbench.
 - **Project Color Themes & Visual Sync**: 10 curated dark themes (Morandi & Gem/Neon) with 3 tint depths (light/medium/deep), synced across Hub cards, workbench sidebar, protocol header, and dynamic colored Favicon—with a global toggle in Hub.
-- **Built-in Help Docs (`❓` / `/help <topic>`)**: Cross-project help guides (`commands`, `git`, `server`) readable on demand by both humans and sidebar AI.
+- **Built-in Help Docs (`/help <topic>`)**: Cross-project help guides (`commands`, `git`, `server`) readable on demand by both humans and sidebar AI.
 - **Multi-Project Isolation & Aliases**: Auto-assigns stable ports (`50000–65000`), remembers `--name` aliases, and supports silent background mode (`--bg`).
 
 ## Security Design
@@ -55,7 +55,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 - **Strictly Local**: Binds only to `127.0.0.1` with a per-launch random `SESSION_TOKEN` and localhost `Origin` validation; no cloud proxy or external telemetry.
 - **Human-in-the-Loop Confirmation**: AI cannot silently write to disk—every patch opens a colorized diff preview requiring explicit human approval.
 - **Cross-Project Paste Guard**: Patches and `SELECT` commands carry a `PROJECT:` header; pasting into the wrong project tab is strictly blocked on both frontend and backend.
-- **Conflict Guard & One-Click Rollback**: Verifies file hashes before writing, rolls back partial multi-file writes on failure, keeps microsecond-stamped backups in `.code_desk_bak/`, and provides one-click undo (`↩️`) plus standalone `rollback.py`.
+- **Conflict Guard & One-Click Rollback**: Verifies file hashes before writing, rolls back partial multi-file writes on failure, keeps microsecond-stamped backups in `.code_desk_bak/`, and provides one-click undo (`/undo`) plus standalone `rollback.py`.
 - **Local-Only Clipboard Auto-Detection**: Clipboard inspection runs strictly on your local machine, never saves clipboard history, requires `SESSION_TOKEN` authentication, only exposes content matching the current project's protocol (`PROJECT:` + `MODE:` / `SELECT:`), and can be turned off anytime via the bottom status bar toggle or `/clip off`.
 
 ## Command Palette Reference (`/` or `Ctrl+K`)
@@ -104,6 +104,14 @@ python side_server.py --name my-app --stop
 python side_server.py --hub --stop
 ```
 
+## Releasing & Upgrading
+
+- **Release a new version of your project**:
+  1. Click the edit (pencil) icon on your project card in the **Hub** to update its **Project Version** (e.g., `0.1.0` → `0.2.0`).
+  2. In the workbench, click the top-bar export icon (or run `/export`) to generate a clean source archive named `<project>-v<version>.zip` (repeated exports for the same version automatically append `-2`, `-3`, etc.).
+  3. Open the Git panel (`/git`) to selectively commit and push your release.
+- **Upgrade Side Coder**: Run `git pull` (or extract a newer release ZIP over the source files) and restart the Hub and any running project workbenches. Your `projects.json`, `hub_settings.json`, and per-project `.code_desk.json` configurations are preserved.
+
 ## Running Tests
 
 `tests/` contains automated regression tests built with Python's `unittest` (covering patch parsing, mismatch diagnostics, integrity checks, backups/rollback, conflict detection, trash, security, and Git commits). All tests run in isolated temporary directories.
@@ -130,11 +138,11 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 
 #### 界面截图
 
-| Hub 总控台与项目主题配色 | 复制指令秒弹「一键勾选」 |
+| Hub 总控台与项目主题配色 | 常驻服务管理与 Ask AI 配置 |
 | :---: | :---: |
-| ![Hub 总控台](https://github.com/user-attachments/assets/cc3dd85e-c47c-48b5-aa74-686e0d5d3490) | ![一键勾选浮动条](https://github.com/user-attachments/assets/04164855-f018-4707-a387-b2f8f66f668c) |
-| **复制补丁秒弹「一键预览」** | **红绿 Diff 预览与自动测试** |
-| ![一键预览浮动条](https://github.com/user-attachments/assets/8c6525cd-a189-496e-9f36-459227d94236) | ![Diff 预览弹窗](https://github.com/user-attachments/assets/768babd4-86b8-4ac5-b7c7-2c2ac304e2cd) |
+| ![Hub 总控台](docs/screenshots/2026-12-26%20205204.png) | ![Dev Server 与 AI 联动](docs/screenshots/2026-12-26%20205142.png) |
+| **原生目录选择器与快速添加项目** | **命令行防踩坑提醒与 Ask AI** |
+| ![添加项目弹窗](docs/screenshots/2026-12-26%20200349.png) | ![命令行防踩坑提醒](docs/screenshots/2026-12-26%20204638.png) |
 
 ### 为什么做这个工具？
 
@@ -199,6 +207,14 @@ python side_server.py --list
 python side_server.py --name my-app --stop
 python side_server.py --hub --stop
 ```
+
+### 发布新版本与升级
+
+- **为你的项目发布新版本**：
+  1. 在 **Hub** 项目卡片上点击编辑（铅笔图标），更新**项目版本**（如 `0.1.0` → `0.2.0`）。
+  2. 回到工作台点击顶栏导出图标（或输入 `/export`），自动在根目录生成带版本号的干净源码包 `<项目名>-v<版本号>.zip`（同一版本重复打包会自动顺延为 `-2`、`-3`）。
+  3. 打开内置 Git 面板（`/git`）勾选提交并一键推送。
+- **升级 Side Coder 本体**：直接执行 `git pull`（或下载新版 ZIP 覆盖源码），然后重启 Hub 与运行中的工作台即可。本地的 `projects.json`、`hub_settings.json` 及各项目的 `.code_desk.json` 配置均会完整保留。
 
 ### 运行测试
 

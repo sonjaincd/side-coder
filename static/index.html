@@ -3,12 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <title>Code Desk</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='4' y='4' width='120' height='120' rx='24' fill='%23141923' stroke='%23253042' stroke-width='2'/%3E%3Cpath fill='none' stroke='%2300E5FF' stroke-width='10' stroke-linecap='square' d='M46 28H26V100H46'/%3E%3Cpath fill='none' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='square' d='M64 28L42 52L66 76L46 100'/%3E%3Cpath fill='none' stroke='%2300E5FF' stroke-width='10' stroke-linecap='square' d='M66 52L90 76L66 100'/%3E%3Cline x1='84' y1='100' x2='104' y2='100' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='square'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
   <script src="/static/themes.js"></script>
 </head>
 <body>
 <header>
   <div class="title-wrap">
+    <a href="http://127.0.0.1:49999" target="_blank" title="Side Coder Hub" style="display:inline-flex; align-items:center; flex-shrink:0; text-decoration:none;">
+      <svg width="22" height="22" viewBox="0 0 128 128" aria-hidden="true" style="display:block;">
+        <rect x="4" y="4" width="120" height="120" rx="24" fill="#141923" stroke="#253042" stroke-width="2"/>
+        <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M46 28H26V100H46"/>
+        <path fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M64 28L42 52L66 76L46 100"/>
+        <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M66 52L90 76L66 100"/>
+        <line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>
+      </svg>
+    </a>
     <span class="badge" id="proj-name">Code Desk</span>
     <span class="version-badge" id="proj-version" style="display:none;"></span>
     <span class="muted" id="proj-root"></span>
@@ -52,9 +62,8 @@
   <main>
     <div class="proto-card">
       <div class="proto-head">
-        <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span data-i18n="protoSub">（右侧 Gemini 侧栏可直接读取，新会话可一键复制）</span></span>
+        <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span data-i18n="protoSub">（修改代码前请保持展开，便于 AI 读取）</span></span>
         <div style="display:flex; gap:6px;">
-          <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="protoCopy" onclick="copyProtocol()">复制协议</button>
           <button class="secondary" style="padding:3px 8px; font-size:12px;" id="proto-toggle-btn" onclick="toggleProtocol()">收起</button>
         </div>
       </div>
@@ -68,8 +77,8 @@
           <span id="run-meta" class="muted"></span>
         </div>
         <div style="display:flex; gap:6px; flex-shrink:0;">
-          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-copy-ai-btn" data-i18n="runCopyAiBtn" onclick="copyAiFeedback()">📋 复制给 AI</button>
-          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-undo-btn" data-i18n="runUndoBtn" onclick="undoLastChange()">↩️ 撤销上次补丁</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-copy-ai-btn" data-i18n="runCopyAiBtn" onclick="copyAiFeedback()">复制给 AI</button>
+          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-undo-btn" data-i18n="runUndoBtn" onclick="undoLastChange()">撤销上次补丁</button>
           <button class="secondary" style="padding:3px 8px; font-size:12px;" id="run-rerun-btn" data-i18n="btnRerun" onclick="rerunLastAction()">重跑</button>
           <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="btnCopy" onclick="copyRunOutput()">复制</button>
           <button class="secondary" style="padding:3px 8px; font-size:12px;" onclick="closeRunCard()">×</button>
@@ -130,7 +139,7 @@
           <span data-i18n="diffRunTest">应用后运行测试</span>
         </label>
         <span class="muted" id="diff-auto-test-cmd" style="font-size:12px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
-        <button class="secondary" style="padding:2px 6px; font-size:12px;" data-i18n-title="tipEditTestCmd" title="修改测试命令" onclick="configureAutoTest(true)">⚙️</button>
+        <button class="secondary" style="padding:3px 6px; font-size:12px; display:inline-flex; align-items:center;" data-i18n-title="tipEditTestCmd" title="修改测试命令" onclick="configureAutoTest(true)"><svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       </div>
       <div style="display:flex; gap:8px;">
         <button class="secondary" data-i18n="btnCancel" onclick="closeModal('diff-modal')">取消</button>
@@ -179,7 +188,7 @@
   <div class="modal" style="max-width:740px;">
     <div class="modal-head">
       <div style="display:flex; align-items:center; gap:10px;">
-        <span data-i18n="devTitle">🌐 常驻服务 (Dev Server)</span>
+        <span data-i18n="devTitle">常驻服务 (Dev Server)</span>
         <span id="dev-status-badge" class="dev-badge stopped">STOPPED</span>
       </div>
       <button class="secondary" data-i18n="btnClose" onclick="closeModal('dev-modal')">关闭</button>
@@ -189,9 +198,10 @@
         <label data-i18n="devCmdLabel">启动命令</label>
         <input type="text" id="dev-cmd-input" class="git-input" data-i18n-placeholder="devCmdPlaceholder" placeholder="例如：python -m bookocr.web 或 npm run dev" oninput="syncDevPinHubState()" />
       </div>
+      <div id="dev-cmd-hint" class="warn-box" style="display:none; margin:6px 0 10px; font-size:12px;"></div>
       <div class="dev-form-row">
         <label data-i18n="devUrlLabel">访问地址</label>
-        <input type="text" id="dev-url-input" class="git-input" data-i18n-placeholder="devUrlPlaceholder" placeholder="例如：http://127.0.0.1:8000" oninput="syncDevPinHubState()" />
+        <input type="text" id="dev-url-input" class="git-input" data-i18n-placeholder="devUrlPlaceholder" placeholder="例如：8000 或 http://127.0.0.1:8000" oninput="syncDevPinHubState()" />
       </div>
       <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:10px 0 12px;">
         <div style="display:flex; flex-direction:column; gap:6px;">
@@ -204,12 +214,15 @@
             <span data-i18n="devPinHub">将应用放到 Hub（可在 Hub「应用」页直接启动）</span>
           </label>
         </div>
-        <button class="secondary" id="dev-save-btn" data-i18n="devBtnSaveCfg" onclick="saveDevConfig(false)">保存配置</button>
+        <div style="display:flex; gap:6px;">
+          <button class="secondary" data-i18n="devBtnAskAi" onclick="copyDevAskAiPrompt()">让 AI 帮我填</button>
+          <button class="secondary" id="dev-save-btn" data-i18n="devBtnSaveCfg" onclick="saveDevConfig(false)">保存配置</button>
+        </div>
       </div>
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
         <span class="muted" id="dev-log-meta" data-i18n="devLogLabel">实时日志</span>
         <div style="display:flex; gap:6px;">
-          <button class="secondary" style="padding:2px 8px; font-size:12px;" data-i18n="runCopyAiBtn" onclick="copyDevLogsForAi()">📋 复制给 AI</button>
+          <button class="secondary" style="padding:2px 8px; font-size:12px;" data-i18n="runCopyAiBtn" onclick="copyDevLogsForAi()">复制给 AI</button>
           <button class="secondary" style="padding:2px 8px; font-size:12px;" data-i18n="devBtnClearLogs" onclick="clearDevLogs()">清空日志</button>
         </div>
       </div>
@@ -217,10 +230,10 @@
     </div>
     <div class="modal-foot" style="justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button id="dev-start-btn" data-i18n="devBtnStart" onclick="startDevServerAction()">▶ 启动</button>
-        <button class="secondary" id="dev-restart-btn" data-i18n="devBtnRestart" onclick="restartDevServerAction()">🔄 重启</button>
-        <button class="danger" id="dev-stop-btn" data-i18n="devBtnStop" onclick="stopDevServerAction()">⏹ 停止</button>
-        <button class="secondary" id="dev-open-btn" data-i18n="devBtnOpen" onclick="openDevUrl()">↗ 新标签页打开</button>
+        <button id="dev-start-btn" data-i18n="devBtnStart" onclick="startDevServerAction()">启动</button>
+        <button class="secondary" id="dev-restart-btn" data-i18n="devBtnRestart" onclick="restartDevServerAction()">重启</button>
+        <button class="danger" id="dev-stop-btn" data-i18n="devBtnStop" onclick="stopDevServerAction()">停止</button>
+        <button class="secondary" id="dev-open-btn" data-i18n="devBtnOpen" onclick="openDevUrl()">新标签页打开 ↗</button>
       </div>
       <button class="secondary" data-i18n="btnClose" onclick="closeModal('dev-modal')">关闭</button>
     </div>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="name">
+  <title id="name">Side Coder</title>
+  <rect x="4" y="4" width="120" height="120" rx="24" fill="#141923" stroke="#253042" stroke-width="2"/>
+  <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M46 28H26V100H46"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M64 28L42 52L66 76L46 100"/>
+  <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M66 52L90 76L66 100"/>
+  <line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>
+</svg>

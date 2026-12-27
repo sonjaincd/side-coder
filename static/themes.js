@@ -72,14 +72,15 @@
   }
 
   function buildFaviconDataUrl(accentColor, enabled) {
-    const fill = enabled && accentColor ? accentColor : '#0e639c';
+    const accent = enabled && accentColor ? accentColor : '#00E5FF';
+    const border = enabled && accentColor ? accentColor : '#253042';
     const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
-      '<rect x="4" y="4" width="56" height="56" rx="14" fill="#1e1e1e" stroke="' + fill + '" stroke-width="6"/>' +
-      '<rect x="14" y="16" width="12" height="32" rx="4" fill="' + fill + '"/>' +
-      '<rect x="32" y="18" width="18" height="6" rx="3" fill="#d4d4d4" opacity="0.85"/>' +
-      '<rect x="32" y="29" width="14" height="6" rx="3" fill="#d4d4d4" opacity="0.6"/>' +
-      '<rect x="32" y="40" width="18" height="6" rx="3" fill="#d4d4d4" opacity="0.4"/>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">' +
+      '<rect x="4" y="4" width="120" height="120" rx="24" fill="#141923" stroke="' + border + '" stroke-width="4"/>' +
+      '<path fill="none" stroke="' + accent + '" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M46 28H26V100H46"/>' +
+      '<path fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M64 28L42 52L66 76L46 100"/>' +
+      '<path fill="none" stroke="' + accent + '" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M66 52L90 76L66 100"/>' +
+      '<line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>' +
       '</svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }

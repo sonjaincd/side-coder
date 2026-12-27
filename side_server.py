@@ -32,7 +32,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
+DEFAULT_PROJECT_VERSION = "0.1.0"
 
 IGNORE_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
@@ -113,7 +114,7 @@ def save_registry(registry: dict):
 
 
 def load_hub_settings() -> dict:
-    defaults = {"theme_enabled": True, "default_tab": "projects"}
+    defaults = {"theme_enabled": True, "default_tab": "projects", "lang": "auto"}
     if not HUB_SETTINGS_PATH.exists():
         return defaults
     try:
@@ -135,23 +136,35 @@ def save_hub_settings(updates: dict) -> dict:
     return settings
 
 
+def normalize_project_version(raw: str | None) -> str:
+    val = str(raw or "").strip().lstrip("vV")
+    return val[:32] if val else DEFAULT_PROJECT_VERSION
+
+
 def get_project_theme_info(root_dir: Path, project_name: str) -> dict:
     registry = load_registry()
     matched = None
-    for name, info in registry.items():
-        if not isinstance(info, dict):
-            continue
-        reg_root = resolve_registry_root(str(info.get("root", "")))
-        if reg_root is not None and reg_root == root_dir:
-            matched = info
-            break
-    if matched is None and project_name in registry and isinstance(registry[project_name], dict):
-        matched = registry[project_name]
+    named_entry = registry.get(project_name) if project_name else None
+    if isinstance(named_entry, dict):
+        named_root = resolve_registry_root(str(named_entry.get("root", "")))
+        if named_root is not None and named_root == root_dir:
+            matched = named_entry
+    if matched is None:
+        for name, info in registry.items():
+            if not isinstance(info, dict):
+                continue
+            reg_root = resolve_registry_root(str(info.get("root", "")))
+            if reg_root is not None and reg_root == root_dir:
+                matched = info
+                break
+    if matched is None and isinstance(named_entry, dict):
+        matched = named_entry
     theme = str((matched or {}).get("theme", "") or "").strip()
     depth = str((matched or {}).get("depth", "light") or "light").strip()
     if depth not in VALID_THEME_DEPTHS:
         depth = "light"
-    return {"theme": theme, "depth": depth}
+    version = normalize_project_version((matched or {}).get("version"))
+    return {"theme": theme, "depth": depth, "version": version}
 
 
 def print_registry():
@@ -386,57 +399,94 @@ def is_ignored_path(rel_posix: str, name: str, is_dir: bool, patterns: list[tupl
     return False
 
 
+def is_ignored_in_scopes(
+    target: Path,
+    name: str,
+    is_dir: bool,
+    scopes: list[tuple[Path, list[tuple[str, bool]]]],
+) -> bool:
+    for base_dir, patterns in scopes:
+        rel_posix = target.relative_to(base_dir).as_posix()
+        if is_ignored_path(rel_posix, name, is_dir, patterns):
+            return True
+    return False
+
+
+def _collect_dir_scopes(
+    cur_dir: Path,
+    root_dir: Path,
+    scoped_cache: dict[Path, list[tuple[Path, list[tuple[str, bool]]]]],
+) -> list[tuple[Path, list[tuple[str, bool]]]]:
+    parent_scopes = [] if cur_dir == root_dir else scoped_cache.get(cur_dir.parent, [])
+    local_patterns = load_ignore_patterns(cur_dir)
+    cur_scopes = [*parent_scopes, (cur_dir, local_patterns)] if local_patterns else parent_scopes
+    scoped_cache[cur_dir] = cur_scopes
+    return cur_scopes
+
+
+IMAGE_LIST_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"}
+MAX_IMAGE_LIST_SIZE = 20 * 1024 * 1024
+
+
 def list_project_entries() -> tuple[list[str], list[str]]:
     files = []
     dirs = []
-    ignore_patterns = load_ignore_patterns(ROOT_DIR)
+    scoped_cache: dict[Path, list[tuple[Path, list[tuple[str, bool]]]]] = {}
     for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
         cur_dir = Path(dirpath)
+        cur_scopes = _collect_dir_scopes(cur_dir, ROOT_DIR, scoped_cache)
         kept_dirs = []
         for dname in sorted(dirnames):
             if dname in IGNORE_DIRS:
                 continue
-            rel_dir = (cur_dir / dname).relative_to(ROOT_DIR).as_posix()
-            if is_ignored_path(rel_dir, dname, True, ignore_patterns):
+            full_dir = cur_dir / dname
+            if is_ignored_in_scopes(full_dir, dname, True, cur_scopes):
                 continue
             kept_dirs.append(dname)
-            dirs.append(rel_dir)
+            dirs.append(full_dir.relative_to(ROOT_DIR).as_posix())
         dirnames[:] = kept_dirs
         for fname in sorted(filenames):
             if fname in IGNORE_FILES or is_sensitive_file(fname):
                 continue
             full = cur_dir / fname
-            rel = full.relative_to(ROOT_DIR).as_posix()
-            if is_ignored_path(rel, fname, False, ignore_patterns):
+            if is_ignored_in_scopes(full, fname, False, cur_scopes):
                 continue
+            size_limit = MAX_IMAGE_LIST_SIZE if full.suffix.lower() in IMAGE_LIST_SUFFIXES else MAX_FILE_SIZE
             try:
-                if full.stat().st_size > MAX_FILE_SIZE:
+                if full.stat().st_size > size_limit:
                     continue
             except OSError:
                 continue
-            files.append(rel)
+            files.append(full.relative_to(ROOT_DIR).as_posix())
     return files, dirs
 
 
 def export_project_zip() -> dict:
-    """将当前项目打包为干净的发布用 ZIP 并保存到项目根目录（自动排除忽略目录、配置、敏感文件、根级 ZIP 与 .gitignore 规则）。"""
-    ignore_patterns = load_ignore_patterns(ROOT_DIR)
+    """将当前项目打包为干净的发布用 ZIP 并保存到项目根目录（自动排除忽略目录、配置、敏感文件、根级 ZIP 与各级 .gitignore 规则）。"""
+    scoped_cache: dict[Path, list[tuple[Path, list[tuple[str, bool]]]]] = {}
     extra_ignore_files = {".DS_Store", "Thumbs.db"}
     safe_base = re.sub(r"[^A-Za-z0-9._-]+", "-", PROJECT_NAME).strip(".-") or "project"
-    date_tag = datetime.now().strftime("%Y%m%d")
-    filename = f"{safe_base}-{date_tag}.zip"
+    proj_ver = get_project_theme_info(ROOT_DIR, PROJECT_NAME)["version"]
+    safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "-", proj_ver).strip(".-") or DEFAULT_PROJECT_VERSION
+    filename = f"{safe_base}-v{safe_ver}.zip"
     out_path = ROOT_DIR / filename
+    idx = 2
+    while out_path.exists():
+        filename = f"{safe_base}-v{safe_ver}-{idx}.zip"
+        out_path = ROOT_DIR / filename
+        idx += 1
 
     file_count = 0
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
             cur_dir = Path(dirpath)
+            cur_scopes = _collect_dir_scopes(cur_dir, ROOT_DIR, scoped_cache)
             kept_dirs = []
             for dname in sorted(dirnames):
                 if dname in IGNORE_DIRS:
                     continue
-                rel_dir = (cur_dir / dname).relative_to(ROOT_DIR).as_posix()
-                if is_ignored_path(rel_dir, dname, True, ignore_patterns):
+                full_dir = cur_dir / dname
+                if is_ignored_in_scopes(full_dir, dname, True, cur_scopes):
                     continue
                 kept_dirs.append(dname)
             dirnames[:] = kept_dirs
@@ -447,11 +497,11 @@ def export_project_zip() -> dict:
                 if cur_dir == ROOT_DIR and fname.lower().endswith(".zip"):
                     continue
                 full = cur_dir / fname
-                rel = full.relative_to(ROOT_DIR).as_posix()
-                if is_ignored_path(rel, fname, False, ignore_patterns):
+                if is_ignored_in_scopes(full, fname, False, cur_scopes):
                     continue
                 if not full.is_file():
                     continue
+                rel = full.relative_to(ROOT_DIR).as_posix()
                 zf.write(full, arcname=f"{safe_base}/{rel}")
                 file_count += 1
     return {
@@ -664,6 +714,9 @@ def read_text_file(rel_path: str) -> str:
     target = safe_resolve(rel_path)
     if not target.exists():
         raise FileNotFoundError(f"File not found: {rel_path}")
+    if target.suffix.lower() in IMAGE_LIST_SUFFIXES:
+        size_label = _format_size(target.stat().st_size)
+        return f"[Binary image file: {rel_path} ({size_label}) — listed for management/deletion, not loaded as text]"
     return target.read_text(encoding="utf-8", errors="replace")
 
 
@@ -686,7 +739,7 @@ def parse_patch_payload(raw_text: str) -> dict:
     proj_match = re.search(r"^PROJECT:\s*(.+)$", text, flags=re.MULTILINE)
     declared_project = proj_match.group(1).strip() if proj_match else None
 
-    file_splits = list(re.finditer(r"^FILE:\s*(.+)$", text, flags=re.MULTILINE))
+    file_splits = list(re.finditer(r"^(?:===+\s*)?FILE:\s*(.+?)(?:\s*===+)?\s*$", text, flags=re.MULTILINE))
     if not file_splits:
         raise ValueError("No FILE: marker found. Please check the patch format.")
 
@@ -717,11 +770,11 @@ def parse_patch_payload(raw_text: str) -> dict:
             })
         else:
             block_pattern = re.compile(
-                r"<<<<\s*SEARCH[ \t]*\n(.*?)\n====[ \t]*\n(.*?)\n>>>>\s*REPLACE",
-                flags=re.DOTALL
+                r"^<{3,}\s*SEARCH[ \t]*\n(.*?)\n^={3,}[ \t]*\n(?:(.*?)\n)??^>{3,}\s*REPLACE",
+                flags=re.DOTALL | re.MULTILINE
             )
             blocks = [
-                {"search": b.group(1), "replace": b.group(2)}
+                {"search": b.group(1), "replace": b.group(2) or ""}
                 for b in block_pattern.finditer(body)
             ]
             if not blocks:
@@ -960,6 +1013,13 @@ def preview_operations(raw_text: str) -> dict:
                     raise FileNotFoundError(f"Target not found, cannot move to trash: {rel_path}")
                 if target.is_dir():
                     diff_lines = _summarize_dir_for_delete(target, rel_path)
+                elif target.suffix.lower() in IMAGE_LIST_SUFFIXES:
+                    size_label = _format_size(target.stat().st_size)
+                    diff_lines = [
+                        f"--- a/{rel_path}",
+                        "+++ /dev/null",
+                        f"-[Move to Trash: binary image file {rel_path} ({size_label})]",
+                    ]
                 else:
                     old_content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
                     diff_lines = list(difflib.unified_diff(
@@ -973,6 +1033,8 @@ def preview_operations(raw_text: str) -> dict:
                 item["diff"] = diff_lines
                 item["new_content"] = None
             else:
+                if target.suffix.lower() in IMAGE_LIST_SUFFIXES:
+                    raise ValueError(f"Blocked modifying binary image file as text: {rel_path}")
                 if target.exists():
                     old_content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
                 else:
@@ -1060,6 +1122,8 @@ def backup_and_write(changes: list[dict]) -> dict:
                 if norm_rel not in deleted:
                     deleted.append(norm_rel)
                 continue
+            if target.suffix.lower() in IMAGE_LIST_SUFFIXES:
+                raise ValueError(f"Blocked writing text to binary image file: {rel_path}")
             new_content = ch["new_content"]
             if norm_rel not in seen:
                 seen.add(norm_rel)
@@ -2019,7 +2083,7 @@ def inspect_clipboard_for_project(last_hash: str = "") -> dict:
     if not declared_project or declared_project != PROJECT_NAME:
         return {"changed": True, "hash": clip_hash, "kind": "none"}
 
-    file_matches = re.findall(r"^FILE:\s*(.+)$", clean, flags=re.MULTILINE)
+    file_matches = re.findall(r"^(?:===+\s*)?FILE:\s*(.+?)(?:\s*===+)?\s*$", clean, flags=re.MULTILINE)
     mode_match = re.search(r"^MODE:\s*(PATCH|FULL|DELETE)\s*$", clean, flags=re.MULTILINE | re.IGNORECASE)
     if file_matches and mode_match:
         return {
@@ -2128,10 +2192,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "version": VERSION,
                 "project": PROJECT_NAME,
+                "project_version": theme_info["version"],
                 "root": str(ROOT_DIR),
                 "theme_enabled": bool(hub_settings.get("theme_enabled", True)),
                 "theme": theme_info["theme"],
                 "depth": theme_info["depth"],
+                "lang": str(hub_settings.get("lang", "auto") or "auto"),
                 "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
                 "auto_test_cmd": str(cfg.get("auto_test_cmd", "")),
                 "dev_server_cmd": dev_status["command"],
@@ -2287,6 +2353,14 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(res)
                 return
+            if parsed.path == "/api/lang":
+                raw_lang = str(payload.get("lang", "auto") or "auto").strip().lower()
+                if raw_lang not in ("zh", "en", "auto"):
+                    raw_lang = "auto"
+                settings = save_hub_settings({"lang": raw_lang})
+                self._send_json({"ok": True, "lang": settings.get("lang", "auto")})
+                return
+
             if parsed.path == "/api/auto-test":
                 enabled = bool(payload.get("enabled", False))
                 cmd = str(payload.get("command", "")).strip()
@@ -2555,6 +2629,7 @@ def _probe_project_entry(name: str, info: dict) -> dict:
         "name": name,
         "root": root_str,
         "port": port,
+        "version": normalize_project_version(info.get("version")),
         "description": str(info.get("description", "") or "").strip(),
         "theme": str(info.get("theme", "") or "").strip(),
         "depth": depth,
@@ -2599,18 +2674,44 @@ def _excluded_ports_for(registry: dict, alias: str, root_dir: Path) -> set[int]:
     return excluded
 
 
+PROJECT_ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def validate_project_alias(name: str) -> str:
+    alias = str(name or "").strip()
+    if not alias:
+        raise ValueError("Project alias is required.")
+    if not PROJECT_ALIAS_RE.match(alias):
+        raise ValueError(
+            "Invalid project alias: use 1-64 English letters, digits, '-' or '_', and start with a letter or digit."
+        )
+    return alias
+
+
+def find_registered_alias_for_root(registry: dict, root_dir: Path, exclude_alias: str = "") -> str | None:
+    for existing_name, existing_info in registry.items():
+        if exclude_alias and existing_name == exclude_alias:
+            continue
+        if not isinstance(existing_info, dict):
+            continue
+        existing_root = resolve_registry_root(str(existing_info.get("root", "")))
+        if existing_root is not None and existing_root == root_dir:
+            return existing_name
+    return None
+
+
 def hub_add_project(
     name: str,
     root: str,
     create: bool = False,
     start: bool = False,
     description: str = "",
+    version: str = DEFAULT_PROJECT_VERSION,
 ) -> dict:
-    alias = str(name or "").strip()
+    alias = validate_project_alias(name)
     root_raw = str(root or "").strip()
     desc = str(description or "").strip()[:120]
-    if not alias:
-        raise ValueError("Project name is required.")
+    ver = normalize_project_version(version)
     if not root_raw:
         raise ValueError("Project folder path is required.")
     root_dir = Path(root_raw).expanduser().resolve()
@@ -2623,6 +2724,11 @@ def hub_add_project(
             raise ValueError(f"Directory does not exist: {root_dir}")
 
     registry = load_registry()
+    conflict_alias = find_registered_alias_for_root(registry, root_dir, exclude_alias=alias)
+    if conflict_alias:
+        raise ValueError(
+            f"Directory '{root_dir}' is already registered under project alias '{conflict_alias}'."
+        )
     reg_entry = registry.get(alias, {})
     preferred_port = int(reg_entry.get("port", 0) or 0)
     excluded = _excluded_ports_for(registry, alias, root_dir)
@@ -2632,7 +2738,7 @@ def hub_add_project(
         preferred_port=preferred_port,
         excluded_ports=excluded,
     )
-    entry = {"root": str(root_dir), "port": port}
+    entry = {"root": str(root_dir), "port": port, "version": ver}
     if desc:
         entry["description"] = desc
     if reg_entry.get("theme"):
@@ -2652,13 +2758,18 @@ def hub_add_project(
         "name": alias,
         "root": str(root_dir),
         "port": port,
+        "version": ver,
         "description": desc,
         "url": f"http://127.0.0.1:{port}",
         "running": started,
     }
 
 
-def hub_update_project_description(name: str, description: str = "") -> dict:
+def hub_update_project_description(
+    name: str,
+    description: str = "",
+    version: str | None = None,
+) -> dict:
     alias = str(name or "").strip()
     desc = str(description or "").strip()[:120]
     registry = load_registry()
@@ -2669,9 +2780,16 @@ def hub_update_project_description(name: str, description: str = "") -> dict:
         entry["description"] = desc
     else:
         entry.pop("description", None)
+    if version is not None:
+        entry["version"] = normalize_project_version(version)
     registry[alias] = entry
     save_registry(registry)
-    return {"ok": True, "name": alias, "description": desc}
+    return {
+        "ok": True,
+        "name": alias,
+        "description": desc,
+        "version": normalize_project_version(entry.get("version")),
+    }
 
 
 def hub_update_project_theme(name: str, theme: str = "", depth: str = "light") -> dict:
@@ -2923,6 +3041,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 "registry_path": str(REGISTRY_PATH),
                 "theme_enabled": bool(settings.get("theme_enabled", True)),
                 "default_tab": default_tab,
+                "lang": str(settings.get("lang", "auto") or "auto"),
             })
             return
         if parsed.path == "/api/hub/projects":
@@ -2945,6 +3064,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     create=bool(payload.get("create", False)),
                     start=bool(payload.get("start", False)),
                     description=str(payload.get("description", "")),
+                    version=str(payload.get("version", DEFAULT_PROJECT_VERSION)),
                 )
                 self._send_json(res)
                 return
@@ -2952,6 +3072,7 @@ class HubHandler(BaseHTTPRequestHandler):
                 res = hub_update_project_description(
                     payload.get("name", ""),
                     str(payload.get("description", "")),
+                    version=payload.get("version") if "version" in payload else None,
                 )
                 self._send_json(res)
                 return
@@ -2971,6 +3092,10 @@ class HubHandler(BaseHTTPRequestHandler):
                     tab = str(payload.get("default_tab", "projects") or "projects")
                     if tab in ("projects", "apps"):
                         updates["default_tab"] = tab
+                if "lang" in payload:
+                    raw_lang = str(payload.get("lang", "auto") or "auto").strip().lower()
+                    if raw_lang in ("zh", "en", "auto"):
+                        updates["lang"] = raw_lang
                 settings = save_hub_settings(updates)
                 self._send_json({"ok": True, **settings})
                 return
@@ -3095,6 +3220,11 @@ def main():
 
     registry = load_registry()
     alias = args.name.strip()
+    if alias:
+        try:
+            alias = validate_project_alias(alias)
+        except ValueError as e:
+            raise SystemExit(f"Error: {e}")
     reg_entry = registry.get(alias, {}) if alias else {}
 
     if args.root is not None:
@@ -3142,6 +3272,12 @@ def main():
         raise SystemExit(f"Error: static frontend directory not found -> {STATIC_DIR}")
 
     PROJECT_NAME = args.project.strip() or alias or ROOT_DIR.name
+    if alias:
+        conflict_alias = find_registered_alias_for_root(registry, ROOT_DIR, exclude_alias=alias)
+        if conflict_alias:
+            raise SystemExit(
+                f"Error: directory '{ROOT_DIR}' is already registered under project alias '{conflict_alias}'."
+            )
     preferred_port = int(reg_entry.get("port", 0) or 0)
     excluded_ports = {
         int(v["port"])

@@ -19,7 +19,7 @@ header { background: #252526; border-bottom: 1px solid #333; padding: 8px 14px; 
 .stat-pill.stat-danger { background: #5a1d1d; border-color: #f85149; color: #ffdcd7; }
 .ui-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; }
 .toolbar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.tool-btn { min-width: 32px; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 14px; line-height: 1; background: transparent; color: #cccccc; }
+.tool-btn { position: relative; min-width: 32px; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 14px; line-height: 1; background: transparent; color: #cccccc; }
 .tool-btn:hover { background: #0e639c; color: #fff; }
 .tool-btn.secondary { background: transparent; }
 .tool-btn.secondary:hover { background: #3a3d41; color: #fff; }
@@ -176,10 +176,12 @@ textarea.patch-input { width: 100%; height: 260px; background: #1e1e1e; color: #
 .msg-dot.success { background: #3fb950; }
 .msg-dot.error { background: #f85149; }
 .msg-dot.warn { background: #d29922; }
-.tool-btn.dev-running { background: #238636; color: #fff; }
-.tool-btn.dev-running:hover { background: #2ea043; color: #fff; }
-.tool-btn.dev-crashed { background: #a1260d; color: #fff; }
-.tool-btn.dev-crashed:hover { background: #c93c20; color: #fff; }
+.tool-btn.dev-running { background: transparent; color: #3fb950; }
+.tool-btn.dev-running:hover { background: #3a3d41; color: #56d364; }
+.tool-btn.dev-running::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #3fb950; box-shadow: 0 0 0 1.5px #252526; }
+.tool-btn.dev-crashed { background: transparent; color: #f85149; }
+.tool-btn.dev-crashed:hover { background: #3a3d41; color: #ff7b72; }
+.tool-btn.dev-crashed::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #f85149; box-shadow: 0 0 0 1.5px #252526; }
 .dev-badge { font-family: Consolas, monospace; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; background: #3c3c3c; color: #cccccc; }
 .dev-badge.running { background: #238636; color: #fff; }
 .dev-badge.crashed { background: #da3633; color: #fff; }

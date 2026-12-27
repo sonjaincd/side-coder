@@ -35,6 +35,53 @@ class TestPatchAndIntegrity(unittest.TestCase):
         self.assertEqual(len(parsed["operations"]), 1)
         self.assertEqual(parsed["operations"][0]["blocks"][0]["replace"], "x = 2")
 
+    def test_parse_patch_tolerates_marker_variants(self):
+        raw_short = (
+            "PROJECT: demo-proj\n"
+            "=== FILE: a.py ===\n"
+            "MODE: PATCH\n"
+            "<<<SEARCH\n"
+            "x = 1\n"
+            "===\n"
+            "x = 2\n"
+            ">>>REPLACE\n"
+        )
+        parsed_short = side_server.parse_patch_payload(raw_short)
+        self.assertEqual(parsed_short["operations"][0]["file"], "a.py")
+        self.assertEqual(parsed_short["operations"][0]["blocks"][0]["replace"], "x = 2")
+
+        raw_long = (
+            "PROJECT: demo-proj\n"
+            "FILE: b.py\n"
+            "MODE: PATCH\n"
+            "<<<<<<< SEARCH\n"
+            "y = 1\n"
+            "=======\n"
+            "y = 9\n"
+            ">>>>>>> REPLACE\n"
+        )
+        parsed_long = side_server.parse_patch_payload(raw_long)
+        self.assertEqual(parsed_long["operations"][0]["file"], "b.py")
+        self.assertEqual(parsed_long["operations"][0]["blocks"][0]["replace"], "y = 9")
+
+    def test_parse_patch_allows_empty_replace(self):
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: a.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "x = 1\n"
+            "====\n"
+            ">>>> REPLACE\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        self.assertEqual(len(parsed["operations"][0]["blocks"]), 1)
+        self.assertEqual(parsed["operations"][0]["blocks"][0]["search"], "x = 1")
+        self.assertEqual(parsed["operations"][0]["blocks"][0]["replace"], "")
+        updated = side_server.apply_single_block("x = 1\ny = 2\n", "x = 1", "")
+        self.assertNotIn("x = 1", updated)
+        self.assertIn("y = 2", updated)
+
     def test_apply_single_block_relaxed_and_ambiguous(self):
         content = "def foo():  \n    return 1\n"
         updated = side_server.apply_single_block(content, "def foo():\n    return 1", "def foo():\n    return 2")
@@ -95,6 +142,88 @@ class TestPatchAndIntegrity(unittest.TestCase):
         self.assertIn("Block #2 failed", err)
         self.assertIn("closest to line 1, diverges at line 2", err)
         self.assertIn("closest to line 5, diverges at line 6", err)
+
+    def test_empty_replace_followed_by_another_patch(self):
+        target = self.root / "a.py"
+        target.write_text("old = 1\nkeep = 2\n", encoding="utf-8")
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: a.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "old = 1\n"
+            "====\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "keep = 2\n"
+            "====\n"
+            "keep = 3\n"
+            ">>>> REPLACE\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        blocks = parsed["operations"][0]["blocks"]
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[0]["replace"], "")
+        self.assertEqual(blocks[1]["search"], "keep = 2")
+        self.assertEqual(blocks[1]["replace"], "keep = 3")
+        res = side_server.preview_operations(raw)
+        item = res["items"][0]
+        self.assertTrue(item["ok"])
+        self.assertEqual(item["new_content"].strip(), "keep = 3")
+
+    def test_multiple_empty_replace_blocks(self):
+        target = self.root / "multi.py"
+        target.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: multi.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "a = 1\n"
+            "====\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "c = 3\n"
+            "====\n"
+            ">>>> REPLACE\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        self.assertEqual(len(parsed["operations"][0]["blocks"]), 2)
+        res = side_server.preview_operations(raw)
+        item = res["items"][0]
+        self.assertTrue(item["ok"])
+        self.assertEqual(item["new_content"].strip(), "b = 2")
+
+    def test_empty_replace_between_normal_blocks(self):
+        target = self.root / "mid.py"
+        target.write_text("a = 1\nb = 2\nc = 3\n", encoding="utf-8")
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: mid.py\n"
+            "MODE: PATCH\n"
+            "<<<< SEARCH\n"
+            "a = 1\n"
+            "====\n"
+            "a = 10\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "b = 2\n"
+            "====\n"
+            ">>>> REPLACE\n"
+            "<<<< SEARCH\n"
+            "c = 3\n"
+            "====\n"
+            "c = 30\n"
+            ">>>> REPLACE\n"
+        )
+        parsed = side_server.parse_patch_payload(raw)
+        self.assertEqual(len(parsed["operations"][0]["blocks"]), 3)
+        res = side_server.preview_operations(raw)
+        item = res["items"][0]
+        self.assertTrue(item["ok"])
+        self.assertIn("a = 10", item["new_content"])
+        self.assertNotIn("b = 2", item["new_content"])
+        self.assertIn("c = 30", item["new_content"])
 
 
 if __name__ == "__main__":

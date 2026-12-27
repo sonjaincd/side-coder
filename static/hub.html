@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Side Coder Hub</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='4' y='4' width='120' height='120' rx='24' fill='%23141923' stroke='%23253042' stroke-width='2'/%3E%3Cpath fill='none' stroke='%2300E5FF' stroke-width='10' stroke-linecap='square' d='M46 28H26V100H46'/%3E%3Cpath fill='none' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='square' d='M64 28L42 52L66 76L46 100'/%3E%3Cpath fill='none' stroke='%2300E5FF' stroke-width='10' stroke-linecap='square' d='M66 52L90 76L66 100'/%3E%3Cline x1='84' y1='100' x2='104' y2='100' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='square'/%3E%3C/svg%3E" />
   <script src="/static/themes.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -45,12 +46,36 @@
     .version-badge {
       font-family: Consolas, monospace;
       font-size: 11px;
-      color: #8e8e8e;
+      color: #00E5FF;
+      background: rgba(0, 229, 255, 0.12);
+      border: 1px solid rgba(0, 229, 255, 0.38);
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+    .proj-ver-badge {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #9e9e9e;
       background: #1e1e1e;
-      border: 1px solid #353535;
-      padding: 1px 6px;
+      border: 1px solid #383838;
+      padding: 1px 5px;
       border-radius: 4px;
       font-weight: 500;
+      flex-shrink: 0;
+    }
+    .brand-logo {
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .hub-addr {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: #8e8e8e;
+      font-weight: 400;
+      margin-left: 2px;
     }
     .actions {
       display: flex;
@@ -402,6 +427,8 @@
     }
     .field input[type="text"]:focus { border-color: #0e639c; }
     .field input[type="text"]:disabled { opacity: 0.6; cursor: not-allowed; background: #2b2b2b; color: #9e9e9e; }
+    .field-hint { font-size: 11px; color: #8e8e8e; line-height: 1.4; }
+    .field-hint.error { color: #f85149; }
     .input-row { display: flex; gap: 6px; align-items: stretch; }
     .input-row input[type="text"] { flex: 1; min-width: 0; }
     .check-row {
@@ -440,14 +467,74 @@
     }
     .toast.success { border-left-color: #238636; }
     .toast.error { border-left-color: #da3633; }
+    body.hub-stopped .topbar,
+    body.hub-stopped .container {
+      filter: grayscale(0.85) brightness(0.55);
+      pointer-events: none;
+      user-select: none;
+    }
+    .stopped-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 15, 18, 0.72);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 300;
+    }
+    .stopped-mask.open { display: flex; }
+    .stopped-card {
+      width: 90%;
+      max-width: 400px;
+      background: #252526;
+      border: 1px solid #444;
+      border-radius: 10px;
+      padding: 24px 22px;
+      text-align: center;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .stopped-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: rgba(161, 38, 13, 0.2);
+      border: 1px solid rgba(201, 60, 32, 0.55);
+      color: #f85149;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .stopped-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .stopped-desc {
+      font-size: 13px;
+      color: #9e9e9e;
+      line-height: 1.5;
+    }
   </style>
 </head>
 <body>
   <div class="topbar">
     <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 128 128" aria-hidden="true">
+        <rect x="4" y="4" width="120" height="120" rx="24" fill="#141923" stroke="#253042" stroke-width="2"/>
+        <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M46 28H26V100H46"/>
+        <path fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M64 28L42 52L66 76L46 100"/>
+        <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M66 52L90 76L66 100"/>
+        <line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>
+      </svg>
       <span>Side Coder</span>
       <span class="brand-tag">HUB</span>
       <span class="version-badge" id="hub-version" style="display:none;"></span>
+      <span class="hub-addr" id="hub-port-text"></span>
     </div>
     <div class="actions">
       <button onclick="openAddModal()" id="btn-add">+ 添加项目</button>
@@ -475,7 +562,6 @@
           <span id="lbl-theme-enabled">项目配色</span>
         </label>
       </div>
-      <span id="hub-port-text" style="font-family:Consolas,monospace;"></span>
     </div>
     <div id="grid" class="grid"></div>
   </div>
@@ -489,7 +575,8 @@
       <div class="modal-body">
         <div class="field">
           <label id="lbl-name">项目别名 (--name)</label>
-          <input type="text" id="input-name" placeholder="例如：my-app" />
+          <input type="text" id="input-name" maxlength="64" placeholder="例如：my-app" oninput="updateAliasHint()" />
+          <div class="field-hint" id="hint-name"></div>
         </div>
         <div class="field">
           <label id="lbl-root">项目根目录路径</label>
@@ -497,6 +584,10 @@
             <input type="text" id="input-root" placeholder="例如：D:\projects\my-app" />
             <button type="button" class="secondary" id="btn-browse" onclick="browseRootDir()">📂 选择</button>
           </div>
+        </div>
+        <div class="field">
+          <label id="lbl-version">项目版本</label>
+          <input type="text" id="input-version" maxlength="32" value="0.1.0" placeholder="0.1.0" />
         </div>
         <div class="field">
           <label id="lbl-desc">项目描述（可选）</label>
@@ -522,6 +613,17 @@
 
   <div class="theme-popover" id="theme-popover"></div>
   <div class="toast-box" id="toast-box"></div>
+
+  <div class="stopped-mask" id="hub-stopped-mask">
+    <div class="stopped-card">
+      <div class="stopped-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+      </div>
+      <div class="stopped-title" id="stopped-title">Side Coder Hub 已停止</div>
+      <div class="stopped-desc" id="stopped-desc">总控台已停止，可以关闭此标签页；如需继续使用请重新启动 Hub。</div>
+      <button class="secondary" id="btn-reconnect-hub" onclick="location.reload()">重新连接</button>
+    </div>
+  </div>
 
   <script>
     const TOKEN = window.__CODE_DESK_TOKEN__ || '';
@@ -550,6 +652,7 @@
       edit: '<svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
       folder: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
       code: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+      globe: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
     };
 
     const I18N = {
@@ -557,7 +660,8 @@
         addBtn: '添加项目',
         refreshBtn: '刷新',
         stopAllBtn: '全部停止',
-        langSwitch: 'EN',
+        langSwitch: '中文',
+        langTitle: '切换语言 (Switch to English)',
         tabProjects: '项目',
         tabApps: '应用',
         setDefaultTab: '设为默认首页',
@@ -604,15 +708,19 @@
         submit: '确定',
         lblName: '项目别名 (--name)',
         lblRoot: '项目根目录路径',
+        lblVersion: '项目版本',
         lblDesc: '项目描述（可选）',
         lblCreate: '目录不存在时自动创建',
         lblStart: '添加后立即启动并打开',
         phName: '例如：my-app',
+        hintName: '仅限英文字母、数字、- 和 _，须以字母或数字开头（1-64 字符）',
+        invalidAlias: '项目别名不合法：仅限英文字母、数字、- 和 _，须以字母或数字开头（1-64 字符）',
         phRoot: '例如：D:\\projects\\my-app',
+        phVersion: '例如：0.1.0',
         phDesc: '一句话说明项目用途（最多 80 字）',
-        editDescTitle: '编辑项目描述',
+        editDescTitle: '编辑项目信息',
         editDescPrompt: '输入项目简短描述（最多 80 字，留空则清除）：',
-        descSaved: (n) => '已更新 ' + n + ' 的描述',
+        descSaved: (n) => '已更新 ' + n + ' 的项目信息',
         confirmRemove: (n) => `确定从列表中移除「${n}」吗？（不会删除本地文件，若正在运行会先停止）`,
         confirmStopAll: '确定停止所有正在运行的项目吗？',
         confirmStopHub: '确定关闭 Side Coder Hub 总控台吗？（已启动的项目不会受影响）',
@@ -620,12 +728,16 @@
         removedMsg: (n) => `已移除 ${n}`,
         stopAllDone: (c) => c ? `已停止 ${c} 个项目` : '当前没有运行中的项目',
         hubStopped: '总控台已停止，可以关闭此标签页。',
+        hubStoppedTitle: 'Side Coder Hub 已停止',
+        hubStoppedDesc: '后台服务已终止，可以安全关闭此标签页；如需继续使用请重新启动 Hub。',
+        hubReconnectBtn: '重新连接',
       },
       en: {
         addBtn: 'Add Project',
         refreshBtn: 'Refresh',
         stopAllBtn: 'Stop All',
-        langSwitch: '中文',
+        langSwitch: 'EN',
+        langTitle: 'Switch Language (切换为中文)',
         tabProjects: 'Projects',
         tabApps: 'Apps',
         setDefaultTab: 'Set as Default',
@@ -672,15 +784,19 @@
         submit: 'Save',
         lblName: 'Project Alias (--name)',
         lblRoot: 'Project Root Directory',
+        lblVersion: 'Project Version',
         lblDesc: 'Description (optional)',
         lblCreate: 'Create directory if it does not exist',
         lblStart: 'Start & open immediately after adding',
         phName: 'e.g. my-app',
+        hintName: 'Letters, digits, "-" and "_" only; must start with a letter or digit (1-64 chars)',
+        invalidAlias: 'Invalid project alias: use 1-64 letters, digits, "-" or "_", starting with a letter or digit.',
         phRoot: 'e.g. D:\\projects\\my-app',
+        phVersion: 'e.g. 0.1.0',
         phDesc: 'Short one-line description (max 80 chars)',
-        editDescTitle: 'Edit description',
+        editDescTitle: 'Edit project',
         editDescPrompt: 'Enter a short project description (max 80 chars, empty to clear):',
-        descSaved: (n) => 'Updated description for ' + n,
+        descSaved: (n) => 'Updated project info for ' + n,
         confirmRemove: (n) => `Remove "${n}" from Hub? (Local files are kept; running server will be stopped.)`,
         confirmStopAll: 'Stop all running project servers?',
         confirmStopHub: 'Stop Side Coder Hub? (Running project servers will stay alive.)',
@@ -688,10 +804,20 @@
         removedMsg: (n) => `Removed ${n}`,
         stopAllDone: (c) => c ? `Stopped ${c} project(s)` : 'No running projects.',
         hubStopped: 'Hub stopped. You can close this tab.',
+        hubStoppedTitle: 'Side Coder Hub Stopped',
+        hubStoppedDesc: 'The Hub service has stopped. You can close this tab, or restart Hub and reconnect.',
+        hubReconnectBtn: 'Reconnect',
       }
     };
 
-    let lang = localStorage.getItem('sidecoder_lang') === 'en' ? 'en' : 'zh';
+    function detectBrowserLang() {
+      const raw = (navigator.language || (navigator.languages && navigator.languages[0]) || 'en').toLowerCase();
+      return raw.startsWith('zh') ? 'zh' : 'en';
+    }
+    let lang = (() => {
+      const saved = localStorage.getItem('sidecoder_lang');
+      return (saved === 'zh' || saved === 'en') ? saved : detectBrowserLang();
+    })();
     let projects = [];
     let onlyRunning = false;
     let themeEnabled = true;
@@ -724,7 +850,9 @@
       document.getElementById('btn-add').innerHTML = ICONS.plus + '<span>' + escapeHtml(t('addBtn')) + '</span>';
       document.getElementById('btn-refresh').innerHTML = ICONS.refresh + '<span>' + escapeHtml(t('refreshBtn')) + '</span>';
       document.getElementById('btn-stop-all').innerHTML = ICONS.stop + '<span>' + escapeHtml(t('stopAllBtn')) + '</span>';
-      document.getElementById('btn-lang').textContent = t('langSwitch');
+      const langBtn = document.getElementById('btn-lang');
+      langBtn.innerHTML = ICONS.globe + '<span>' + escapeHtml(t('langSwitch')) + '</span>';
+      langBtn.title = t('langTitle');
       document.getElementById('modal-title').textContent = editingProject ? t('editModalTitle') : t('modalTitle');
       document.getElementById('btn-browse').innerHTML = ICONS.folder + '<span>' + escapeHtml(t('browseBtn')) + '</span>';
       document.getElementById('btn-modal-close').textContent = t('close');
@@ -732,11 +860,15 @@
       document.getElementById('btn-submit').textContent = t('submit');
       document.getElementById('lbl-name').textContent = t('lblName');
       document.getElementById('lbl-root').textContent = t('lblRoot');
+      document.getElementById('lbl-version').textContent = t('lblVersion');
       document.getElementById('lbl-desc').textContent = t('lblDesc');
       document.getElementById('lbl-create').textContent = t('lblCreate');
       document.getElementById('lbl-start').textContent = t('lblStart');
       document.getElementById('input-name').placeholder = t('phName');
+      const hintNameEl = document.getElementById('hint-name');
+      if (hintNameEl) hintNameEl.textContent = t('hintName');
       document.getElementById('input-root').placeholder = t('phRoot');
+      document.getElementById('input-version').placeholder = t('phVersion');
       document.getElementById('input-desc').placeholder = t('phDesc');
       document.getElementById('lbl-only-running').textContent = t('onlyRunning');
       document.getElementById('lbl-theme-enabled').textContent = t('themeEnabled');
@@ -901,10 +1033,17 @@
       }
     });
 
-    function toggleLang() {
+    async function toggleLang() {
       lang = lang === 'zh' ? 'en' : 'zh';
       localStorage.setItem('sidecoder_lang', lang);
       applyText();
+      try {
+        await fetch('/api/hub/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang }),
+        });
+      } catch (e) {}
     }
 
     function renderApps() {
@@ -950,6 +1089,7 @@
               '<div class="card-title">' +
                 '<span class="dot ' + dotCls + '"></span>' +
                 '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
+                '<span class="proj-ver-badge">v' + escapeHtml(p.version || '0.1.0') + '</span>' +
               '</div>' +
               '<div class="card-top-right">' + urlBadge + '</div>' +
             '</div>' +
@@ -1016,6 +1156,7 @@
               '<div class="card-title">' +
                 '<span class="dot ' + dotCls + '"></span>' +
                 '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
+                '<span class="proj-ver-badge">v' + escapeHtml(p.version || '0.1.0') + '</span>' +
               '</div>' +
               '<div class="card-top-right">' +
                 themeDotHtml +
@@ -1219,7 +1360,11 @@
           if (!nameInput.value.trim()) {
             const parts = data.path.replace(/[\\/]+$/, '').split(/[\\/]/);
             const base = parts[parts.length - 1] || '';
-            if (base) nameInput.value = base;
+            const clean = sanitizeAlias(base);
+            if (clean) {
+              nameInput.value = clean;
+              updateAliasHint();
+            }
           }
         }
       } catch (e) {
@@ -1230,20 +1375,45 @@
       }
     }
 
+    const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+    function sanitizeAlias(raw) {
+      return String(raw || '')
+        .trim()
+        .replace(/[^A-Za-z0-9_-]+/g, '-')
+        .replace(/^[-_]+|[-_]+$/g, '')
+        .slice(0, 64);
+    }
+
+    function updateAliasHint() {
+      const hintEl = document.getElementById('hint-name');
+      const nameEl = document.getElementById('input-name');
+      if (!hintEl || !nameEl) return;
+      const val = nameEl.value.trim();
+      hintEl.classList.toggle('error', Boolean(val) && !ALIAS_RE.test(val));
+    }
+
     function openAddModal() {
       editingProject = null;
       document.getElementById('modal-title').textContent = t('modalTitle');
       const nameEl = document.getElementById('input-name');
       const rootEl = document.getElementById('input-root');
+      const verEl = document.getElementById('input-version');
       const descEl = document.getElementById('input-desc');
       const browseBtn = document.getElementById('btn-browse');
       nameEl.value = '';
       rootEl.value = '';
+      verEl.value = '0.1.0';
       descEl.value = '';
       nameEl.disabled = false;
       rootEl.disabled = false;
       browseBtn.disabled = false;
       browseBtn.style.display = '';
+      const hintNameEl = document.getElementById('hint-name');
+      if (hintNameEl) {
+        hintNameEl.style.display = '';
+        hintNameEl.classList.remove('error');
+      }
       document.getElementById('add-only-fields').style.display = 'flex';
       document.getElementById('cb-create').checked = false;
       document.getElementById('cb-start').checked = true;
@@ -1258,15 +1428,19 @@
       document.getElementById('modal-title').textContent = t('editModalTitle');
       const nameEl = document.getElementById('input-name');
       const rootEl = document.getElementById('input-root');
+      const verEl = document.getElementById('input-version');
       const descEl = document.getElementById('input-desc');
       const browseBtn = document.getElementById('btn-browse');
       nameEl.value = proj.name || '';
       rootEl.value = proj.root || '';
+      verEl.value = proj.version || '0.1.0';
       descEl.value = proj.description || '';
       nameEl.disabled = true;
       rootEl.disabled = true;
       browseBtn.disabled = true;
       browseBtn.style.display = 'none';
+      const hintNameEl = document.getElementById('hint-name');
+      if (hintNameEl) hintNameEl.style.display = 'none';
       document.getElementById('add-only-fields').style.display = 'none';
       document.getElementById('add-modal').classList.add('open');
       setTimeout(() => { descEl.focus(); descEl.select(); }, 50);
@@ -1279,6 +1453,7 @@
 
     async function submitAddProject() {
       const description = document.getElementById('input-desc').value.trim().slice(0, 80);
+      const version = document.getElementById('input-version').value.trim().replace(/^[vV]+/, '').slice(0, 32) || '0.1.0';
       const btn = document.getElementById('btn-submit');
       btn.disabled = true;
       try {
@@ -1287,7 +1462,7 @@
           const res = await fetch('/api/hub/projects/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: targetName, description }),
+            body: JSON.stringify({ name: targetName, description, version }),
           });
           const data = await res.json();
           if (data.error) {
@@ -1301,12 +1476,17 @@
         }
         const name = document.getElementById('input-name').value.trim();
         const root = document.getElementById('input-root').value.trim();
+        if (!ALIAS_RE.test(name)) {
+          updateAliasHint();
+          showToast(t('invalidAlias'), 'error');
+          return;
+        }
         const create = document.getElementById('cb-create').checked;
         const start = document.getElementById('cb-start').checked;
         const res = await fetch('/api/hub/projects/add', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, root, description, create, start }),
+          body: JSON.stringify({ name, root, description, version, create, start }),
         });
         const data = await res.json();
         if (data.error) {
@@ -1323,6 +1503,19 @@
       }
     }
 
+    function showHubStoppedState() {
+      document.body.classList.add('hub-stopped');
+      document.title = '[Stopped] Side Coder Hub';
+      const titleEl = document.getElementById('stopped-title');
+      const descEl = document.getElementById('stopped-desc');
+      const btnEl = document.getElementById('btn-reconnect-hub');
+      if (titleEl) titleEl.textContent = t('hubStoppedTitle');
+      if (descEl) descEl.textContent = t('hubStoppedDesc');
+      if (btnEl) btnEl.textContent = t('hubReconnectBtn');
+      const mask = document.getElementById('hub-stopped-mask');
+      if (mask) mask.classList.add('open');
+    }
+
     async function shutdownHub() {
       if (!confirm(t('confirmStopHub'))) return;
       hubStopped = true;
@@ -1333,7 +1526,7 @@
       try {
         await fetch('/api/shutdown', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       } catch (e) {}
-      showToast(t('hubStopped'), 'info');
+      showHubStoppedState();
     }
 
     async function init() {
@@ -1353,6 +1546,15 @@
         if (meta.default_tab === 'apps' || meta.default_tab === 'projects') {
           defaultTab = meta.default_tab;
           activeTab = defaultTab;
+        }
+        if (meta.lang === 'zh' || meta.lang === 'en') {
+          lang = meta.lang;
+          localStorage.setItem('sidecoder_lang', lang);
+          applyText();
+        } else if (meta.lang === 'auto') {
+          localStorage.removeItem('sidecoder_lang');
+          lang = detectBrowserLang();
+          applyText();
         }
       } catch (e) {}
       await refreshProjects();
