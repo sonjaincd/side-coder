@@ -139,6 +139,7 @@ async function init() {
   if (metaInfo.lang === 'zh' || metaInfo.lang === 'en' || metaInfo.lang === 'auto') {
     setLang(metaInfo.lang);
   }
+  initColorMode();
   applyProjectTheme();
   applyI18n();
   updateProjectVersionBadge();
@@ -161,6 +162,42 @@ function updateProjectVersionBadge() {
   const ver = metaInfo.project_version || '0.1.0';
   vEl.textContent = t('projectVersionBadge', { version: ver });
   vEl.style.display = '';
+}
+
+const COLOR_MODE_STORAGE_KEY = 'code_desk_color_mode';
+const SUN_ICON_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+const MOON_ICON_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+function applyColorMode(mode) {
+  const isLight = mode === 'light';
+  document.body.classList.toggle('theme-light', isLight);
+  const btn = document.getElementById('color-mode-btn');
+  if (btn) {
+    btn.innerHTML = isLight ? MOON_ICON_SVG : SUN_ICON_SVG;
+    const isEn = typeof getLang === 'function' && getLang() === 'en';
+    btn.title = isLight
+      ? (isEn ? 'Switch to Dark Mode' : '切换为暗黑模式')
+      : (isEn ? 'Switch to Light Mode' : '切换为白天模式（侧边栏同款）');
+  }
+}
+
+function initColorMode() {
+  let saved = 'dark';
+  try {
+    saved = localStorage.getItem(COLOR_MODE_STORAGE_KEY) || 'dark';
+  } catch (e) {}
+  applyColorMode(saved);
+}
+
+function toggleColorMode(targetMode = '') {
+  const curLight = document.body.classList.contains('theme-light');
+  let next = curLight ? 'dark' : 'light';
+  if (targetMode === 'light' || targetMode === 'day') next = 'light';
+  else if (targetMode === 'dark' || targetMode === 'night') next = 'dark';
+  applyColorMode(next);
+  try {
+    localStorage.setItem(COLOR_MODE_STORAGE_KEY, next);
+  } catch (e) {}
 }
 
 function initAsideResizer() {
@@ -2671,6 +2708,7 @@ function renderCmdHelp() {
     ['/save <name>', t('cmdSaveDesc')],
     ['/select <keyword>', t('cmdSelectDesc')],
     ['/snaps', t('cmdSnapsDesc')],
+    ['/theme [light|dark]', getLang() === 'en' ? 'Switch Light / Dark color mode' : '切换白天 / 暗黑界面主题'],
     ['/trash', t('cmdTrashDesc')],
     ['/tree', t('cmdTreeDesc')],
     ['/undo', t('cmdUndoDesc')],
@@ -2965,6 +3003,11 @@ async function runCmdPalette(raw) {
     return;
   }
 
+  if (cmd === '/theme') {
+    closeModal('cmd-modal');
+    toggleColorMode(arg.toLowerCase());
+    return;
+  }
   if (cmd === '/tree') {
     closeModal('cmd-modal');
     toggleProjectTree();

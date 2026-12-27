@@ -19,8 +19,8 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 | ![Workbench](docs/screenshots/2026-12-26%20234853.webp) | ![AI Diff Preview](docs/screenshots/2026-12-26%20195001.webp) |
 | **Hub Launcher & Project Themes** | **Dev Server & Ask AI Setup** |
 | ![Hub Launcher](docs/screenshots/2026-12-26%20205204.webp) | ![Dev Server & Ask AI](docs/screenshots/2026-12-26%20205142.webp) |
-| **Add Project with Native Folder Picker** | **Dev Server Script Guard & Ask AI** |
-| ![Add Project](docs/screenshots/2026-12-26%20200349.webp) | ![Dev Server Notice](docs/screenshots/2026-12-26%20204638.webp) |
+| **Light Mode Matching Browser Sidebar** | **Dev Server Script Guard & Ask AI** |
+| ![Light Mode](docs/screenshots/2026-12-26%20200349.webp) | ![Dev Server Notice](docs/screenshots/2026-12-26%20204638.webp) |
 
 ## Why Side Coder?
 
@@ -145,8 +145,8 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 | ![工作台全景](docs/screenshots/2026-12-26%20234853.webp) | ![AI 协作与 Diff 预览](docs/screenshots/2026-12-26%20195001.webp) |
 | **Hub 总控台与项目主题配色** | **常驻服务管理与 Ask AI 配置** |
 | ![Hub 总控台](docs/screenshots/2026-12-26%20205204.webp) | ![Dev Server 与 AI 联动](docs/screenshots/2026-12-26%20205142.webp) |
-| **原生目录选择器与快速添加项目** | **命令行防踩坑提醒与 Ask AI** |
-| ![添加项目弹窗](docs/screenshots/2026-12-26%20200349.webp) | ![命令行防踩坑提醒](docs/screenshots/2026-12-26%20204638.webp) |
+| **与侧边栏融为一体的白天模式** | **命令行防踩坑提醒与 Ask AI** |
+| ![白天模式](docs/screenshots/2026-12-26%20200349.webp) | ![命令行防踩坑提醒](docs/screenshots/2026-12-26%20204638.webp) |
 
 ### 为什么做这个工具？
 
