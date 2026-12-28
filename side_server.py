@@ -765,6 +765,23 @@ def parse_patch_payload(raw_text: str) -> dict:
         start = m.end()
         end = file_splits[idx + 1].start() if idx + 1 < len(file_splits) else len(text)
         section = text[start:end].strip()
+        if idx + 1 < len(file_splits):
+            sec_lines = section.split("\n")
+            while sec_lines and not sec_lines[-1].strip():
+                sec_lines.pop()
+            if sec_lines:
+                tail_line = sec_lines[-1].strip()
+                next_file = file_splits[idx + 1].group(1).strip()
+                if re.match(r"^PROJECT:\s*(.+)$", tail_line):
+                    raise ValueError(
+                        f"Ambiguous multi-file patch: found repeated PROJECT declaration before FILE: {next_file}. "
+                        "Ask AI to output a single valid multi-file patch with only one PROJECT header at the top."
+                    )
+                if end_marker_re.match(tail_line):
+                    raise ValueError(
+                        f"Ambiguous multi-file patch: found END marker before FILE: {next_file}. "
+                        "Do not paste multiple patches together; apply one patch at a time or ask AI for a single combined patch."
+                    )
 
         mode_match = re.search(r"^MODE:\s*(PATCH|FULL|DELETE)\s*$", section, flags=re.MULTILINE | re.IGNORECASE)
         mode = mode_match.group(1).upper() if mode_match else "PATCH"
@@ -1019,9 +1036,11 @@ def preview_operations(raw_text: str) -> dict:
             "ok": False,
             "error": None,
             "warnings": [],
+            "syntax_errors": [],
             "diff": [],
             "new_content": None,
             "is_new_file": False,
+            "has_change": False,
             "base_hash": None,
         }
         try:
@@ -1051,6 +1070,7 @@ def preview_operations(raw_text: str) -> dict:
                         lineterm=""
                     ))
                 item["ok"] = True
+                item["has_change"] = True
                 item["diff"] = diff_lines
                 item["new_content"] = None
             else:
@@ -1067,6 +1087,13 @@ def preview_operations(raw_text: str) -> dict:
 
                 if op["mode"] == "FULL":
                     new_content = op["full_content"].replace("\r\n", "\n")
+                    if (
+                        not item["is_new_file"]
+                        and old_content.endswith("\n")
+                        and not new_content.endswith("\n")
+                        and (new_content + "\n") == old_content
+                    ):
+                        new_content = old_content
                 else:
                     new_content = old_content
                     block_errors = []
@@ -1078,6 +1105,7 @@ def preview_operations(raw_text: str) -> dict:
                     if block_errors:
                         raise ValueError("\n".join(block_errors))
 
+                has_change = item["is_new_file"] or (new_content != old_content)
                 diff_lines = list(difflib.unified_diff(
                     old_content.splitlines(),
                     new_content.splitlines(),
@@ -1085,8 +1113,23 @@ def preview_operations(raw_text: str) -> dict:
                     tofile=f"b/{rel_path}",
                     lineterm=""
                 ))
+                if has_change and not diff_lines and not item["is_new_file"]:
+                    old_nl = len(old_content) - len(old_content.rstrip("\n"))
+                    new_nl = len(new_content) - len(new_content.rstrip("\n"))
+                    diff_lines = [
+                        f"--- a/{rel_path}",
+                        f"+++ b/{rel_path}",
+                        "@@ -1 +1 @@",
+                        f"-(trailing newlines: {old_nl})",
+                        f"+(trailing newlines: {new_nl})",
+                    ]
                 item["ok"] = True
+                item["has_change"] = has_change
                 item["warnings"] = check_patch_integrity(rel_path, op["mode"], old_content, new_content)
+                item["syntax_errors"] = [
+                    w for w in item["warnings"]
+                    if w.startswith(("Python syntax error", "JSON syntax error"))
+                ]
                 item["diff"] = diff_lines
                 item["new_content"] = new_content
         except Exception as e:
@@ -1147,6 +1190,10 @@ def backup_and_write(changes: list[dict]) -> dict:
             if target.suffix.lower() in IMAGE_LIST_SUFFIXES:
                 raise ValueError(f"Blocked writing text to binary image file: {rel_path}")
             new_content = ch["new_content"]
+            if target.exists() and target.is_file():
+                cur_content = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                if cur_content == new_content.replace("\r\n", "\n"):
+                    continue
             if norm_rel not in seen:
                 seen.add(norm_rel)
                 if target.exists():
@@ -1223,6 +1270,8 @@ def backup_and_write(changes: list[dict]) -> dict:
 
     if written or deleted:
         prune_old_backups()
+    elif bak_root.exists():
+        shutil.rmtree(bak_root, ignore_errors=True)
     return {
         "written": written,
         "deleted": deleted,
@@ -1615,6 +1664,13 @@ def git_set_remote(url: str, name: str = "origin") -> dict:
 
 MAX_CMD_OUTPUT_LINES = 200
 MAX_CMD_OUTPUT_CHARS = 20000
+ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+
+
+def _strip_ansi(text: str) -> str:
+    if not text or "\x1b" not in text:
+        return text
+    return ANSI_ESCAPE_RE.sub("", text)
 
 
 def _trim_output(text: str) -> tuple[str, bool]:
@@ -1669,7 +1725,13 @@ def run_project_command(command: str, timeout: int = 30) -> dict:
         if re.search(pat, cmd, flags=re.IGNORECASE):
             raise ValueError(f"Security block: dangerous command pattern rejected -> {cmd}")
     timeout = max(1, min(int(timeout or 30), 120))
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "NO_COLOR": "1",
+        "FORCE_COLOR": "0",
+    }
     kwargs: dict = {
         "cwd": str(ROOT_DIR),
         "shell": True,
@@ -1684,8 +1746,8 @@ def run_project_command(command: str, timeout: int = 30) -> dict:
     try:
         proc = subprocess.run(cmd, **kwargs)
         duration_ms = int((time.monotonic() - t0) * 1000)
-        stdout_str = _decode_cmd_bytes(proc.stdout)
-        stderr_str = _decode_cmd_bytes(proc.stderr)
+        stdout_str = _strip_ansi(_decode_cmd_bytes(proc.stdout))
+        stderr_str = _strip_ansi(_decode_cmd_bytes(proc.stderr))
         parts = []
         if stdout_str and stdout_str.strip():
             parts.append(stdout_str.rstrip())
@@ -1706,8 +1768,8 @@ def run_project_command(command: str, timeout: int = 30) -> dict:
         }
     except subprocess.TimeoutExpired as e:
         duration_ms = int((time.monotonic() - t0) * 1000)
-        out_str = _decode_cmd_bytes(e.stdout)
-        err_str = _decode_cmd_bytes(e.stderr)
+        out_str = _strip_ansi(_decode_cmd_bytes(e.stdout))
+        err_str = _strip_ansi(_decode_cmd_bytes(e.stderr))
         merged = "\n".join(p for p in [out_str.rstrip(), err_str.rstrip()] if p) or "(no output before timeout)"
         trimmed, truncated = _trim_output(merged)
         return {
@@ -1865,7 +1927,7 @@ def _dev_log_reader(proc: subprocess.Popen):
         for raw_line in iter(pipe.readline, b""):
             if not raw_line:
                 break
-            text = _decode_cmd_bytes(raw_line).rstrip("\r\n")
+            text = _strip_ansi(_decode_cmd_bytes(raw_line)).rstrip("\r\n")
             with _DEV_LOCK:
                 _DEV_STATE["logs"].append(text)
     except Exception:
@@ -1974,7 +2036,14 @@ def start_dev_server(
 
     stop_dev_server()
 
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "NO_COLOR": "1",
+        "FORCE_COLOR": "0",
+    }
     kwargs: dict = {
         "cwd": str(ROOT_DIR),
         "shell": True,
@@ -2087,12 +2156,29 @@ def read_system_clipboard() -> str:
     return ""
 
 
+def get_clipboard_sequence_number() -> str:
+    """Windows 下读取系统剪贴板序列号（每次复制递增），其他平台返回空字符串。"""
+    if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.GetClipboardSequenceNumber.argtypes = []
+            user32.GetClipboardSequenceNumber.restype = ctypes.c_uint
+            seq = user32.GetClipboardSequenceNumber()
+            return str(seq) if seq else ""
+        except Exception:
+            return ""
+    return ""
+
+
 def inspect_clipboard_for_project(last_hash: str = "") -> dict:
+    seq = get_clipboard_sequence_number()
     text = read_system_clipboard()
     if not text or len(text) > 1024 * 1024:
         return {"changed": bool(last_hash), "hash": "", "kind": "none"}
 
-    clip_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    text_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    clip_hash = f"{seq}:{text_hash}" if seq else text_hash
     if last_hash and clip_hash == last_hash:
         return {"changed": False, "hash": clip_hash}
 

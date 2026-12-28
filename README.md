@@ -77,6 +77,7 @@ Mainstream web IDEs (e.g., `code-server` / Monaco Editor) rely on virtual scroll
 | `/tree` | Toggle interactive tree / plain-text ASCII directory tree |
 | `/export` | Package the current project as a clean source ZIP in the project root |
 | `/git` | Open the Git commit & push modal |
+| `/settings` | Open the workbench settings panel |
 | `/help [topic]` | Show command list, or open built-in docs (`/help commands`, `/help git`, `/help server`) |
 | `/undo` / `/clear` / `/refresh` / `/msg` | Undo, clear selection, refresh tree, notifications |
 

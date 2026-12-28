@@ -140,6 +140,7 @@ async function init() {
     setLang(metaInfo.lang);
   }
   initColorMode();
+  initCodeFontSize();
   applyProjectTheme();
   applyI18n();
   updateProjectVersionBadge();
@@ -198,6 +199,142 @@ function toggleColorMode(targetMode = '') {
   try {
     localStorage.setItem(COLOR_MODE_STORAGE_KEY, next);
   } catch (e) {}
+  syncSettingsModal();
+}
+
+const CODE_FONT_SIZE_KEY = 'code_desk_font_size';
+
+function getCodeFontSize() {
+  try {
+    const v = parseInt(localStorage.getItem(CODE_FONT_SIZE_KEY) || '13', 10);
+    if (!Number.isNaN(v) && v >= 12 && v <= 16) return v;
+  } catch (e) {}
+  return 13;
+}
+
+function applyCodeFontSize(size) {
+  const n = Math.min(16, Math.max(12, parseInt(size, 10) || 13));
+  document.documentElement.style.setProperty('--sc-code-font-size', n + 'px');
+}
+
+function initCodeFontSize() {
+  applyCodeFontSize(getCodeFontSize());
+}
+
+function setCodeFontSize(size) {
+  const n = Math.min(16, Math.max(12, parseInt(size, 10) || 13));
+  applyCodeFontSize(n);
+  try {
+    localStorage.setItem(CODE_FONT_SIZE_KEY, String(n));
+  } catch (e) {}
+}
+
+function syncSettingsModal(syncCmdInput = false) {
+  const modal = document.getElementById('settings-modal');
+  if (!modal || !modal.classList.contains('open')) return;
+  const isLight = document.body.classList.contains('theme-light');
+  const darkBtn = document.getElementById('set-theme-dark');
+  const lightBtn = document.getElementById('set-theme-light');
+  if (darkBtn) darkBtn.classList.toggle('active', !isLight);
+  if (lightBtn) lightBtn.classList.toggle('active', isLight);
+
+  const fontSel = document.getElementById('set-font-size');
+  if (fontSel) fontSel.value = String(getCodeFontSize());
+
+  const langSel = document.getElementById('set-lang');
+  if (langSel) {
+    const rawLang = metaInfo.lang || 'auto';
+    langSel.value = ['auto', 'zh', 'en'].includes(rawLang) ? rawLang : 'auto';
+  }
+
+  const clipCb = document.getElementById('set-clip-watch');
+  if (clipCb) clipCb.checked = isClipWatchEnabled();
+
+  const atCb = document.getElementById('set-autotest-cb');
+  const atCmd = document.getElementById('set-autotest-cmd');
+  if (atCb) atCb.checked = Boolean(metaInfo.auto_test_enabled && metaInfo.auto_test_cmd);
+  if (syncCmdInput && atCmd) {
+    atCmd.value = metaInfo.auto_test_cmd || '';
+  }
+}
+
+function openSettingsModal() {
+  const modal = document.getElementById('settings-modal');
+  if (!modal) return;
+  modal.classList.add('open');
+  syncSettingsModal(true);
+}
+
+function onSettingsThemeChange(mode) {
+  toggleColorMode(mode);
+}
+
+async function onSettingsLangChange(target) {
+  const saveVal = (target === 'zh' || target === 'en' || target === 'auto') ? target : 'auto';
+  const next = setLang(saveVal);
+  metaInfo.lang = saveVal;
+  let persisted = false;
+  try {
+    const res = await fetch('/api/lang', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: saveVal }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && typeof data === 'object' && !data.error && (data.ok === true || typeof data.lang === 'string')) {
+        persisted = true;
+      }
+    }
+  } catch (e) {}
+  applyI18n();
+  applyColorMode(document.body.classList.contains('theme-light') ? 'light' : 'dark');
+  updateProjectVersionBadge();
+  updateAutoTestBtn();
+  renderProtocolBox();
+  renderFileList();
+  renderProjectTree();
+  await renderCodeView();
+  syncSettingsModal();
+  const langLabel = next === 'zh' ? t('langNameZh') : t('langNameEn');
+  showToast(t(persisted ? 'langSwitched' : 'langSaveWarn', { lang: langLabel }), persisted ? 'success' : 'warn');
+}
+
+function onSettingsClipChange(checked) {
+  setClipWatchEnabled(checked);
+}
+
+async function onSettingsAutoTestSave(fromToggle) {
+  if (autoTestSaving) return;
+  const cb = document.getElementById('set-autotest-cb');
+  const input = document.getElementById('set-autotest-cmd');
+  const cmd = (input ? input.value : '').trim();
+  let enabled = Boolean(cb && cb.checked);
+  if (enabled && !cmd) {
+    if (fromToggle) {
+      if (cb) cb.checked = false;
+      if (input) input.focus();
+      showToast(t('autoTestPrompt'), 'warn');
+      return;
+    }
+    enabled = false;
+  }
+  const ok = await saveAutoTestConfig(enabled, cmd);
+  if (ok) {
+    syncSettingsModal(true);
+    if (!fromToggle) {
+      showToast(enabled ? t('autoTestEnabled', { cmd }) : (cmd ? t('autoTestUpdated', { cmd }) : t('autoTestDisabled')), 'success');
+    }
+  } else {
+    syncSettingsModal(false);
+  }
+}
+
+function resetUiSettings() {
+  toggleColorMode('dark');
+  setCodeFontSize(13);
+  syncSettingsModal();
+  showToast(t('settingsResetDone'), 'info');
 }
 
 function initAsideResizer() {
@@ -331,7 +468,8 @@ async function onDiffAutoTestToggle(checked) {
     updateAutoTestBtn();
     return;
   }
-  await saveAutoTestConfig(checked, metaInfo.auto_test_cmd || '');
+  const ok = await saveAutoTestConfig(checked, metaInfo.auto_test_cmd || '');
+  if (!ok) updateAutoTestBtn();
 }
 
 function buildAiTestFeedback(changedFiles, data) {
@@ -360,21 +498,54 @@ async function copyAiFeedback() {
   }
 }
 
-async function saveAutoTestConfig(enabled, command) {
-  const res = await fetch('/api/auto-test', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled, command }),
-  });
-  const data = await res.json();
-  if (data.error) {
-    showToast(t('autoTestSaveFail', { err: data.error }), 'error');
-    return false;
+let autoTestSaving = false;
+
+function setAutoTestControlsDisabled(disabled) {
+  const cb = document.getElementById('set-autotest-cb');
+  const input = document.getElementById('set-autotest-cmd');
+  const diffCb = document.getElementById('diff-auto-test-cb');
+  if (cb) cb.disabled = disabled;
+  if (input) input.disabled = disabled;
+  if (diffCb) diffCb.disabled = disabled;
+  if (input && input.parentElement) {
+    input.parentElement.querySelectorAll('button').forEach(btn => {
+      btn.disabled = disabled;
+    });
   }
-  metaInfo.auto_test_enabled = Boolean(data.auto_test_enabled);
-  metaInfo.auto_test_cmd = data.auto_test_cmd || '';
-  updateAutoTestBtn();
-  return true;
+}
+
+async function saveAutoTestConfig(enabled, command) {
+  if (autoTestSaving) return false;
+  autoTestSaving = true;
+  setAutoTestControlsDisabled(true);
+  try {
+    const res = await fetch('/api/auto-test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, command }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      const errMsg = (errData && errData.error) ? errData.error : `HTTP ${res.status}`;
+      showToast(t('autoTestSaveFail', { err: errMsg }), 'error');
+      return false;
+    }
+    const data = await res.json();
+    if (!data || typeof data !== 'object' || data.error || typeof data.auto_test_enabled !== 'boolean' || typeof data.auto_test_cmd !== 'string') {
+      showToast(t('autoTestSaveFail', { err: (data && data.error) || 'Invalid server response' }), 'error');
+      return false;
+    }
+    metaInfo.auto_test_enabled = data.auto_test_enabled;
+    metaInfo.auto_test_cmd = data.auto_test_cmd;
+    updateAutoTestBtn();
+    return true;
+  } catch (e) {
+    showToast(t('autoTestSaveFail', { err: e.message || t('netReqFail') }), 'error');
+    return false;
+  } finally {
+    autoTestSaving = false;
+    setAutoTestControlsDisabled(false);
+  }
 }
 
 async function configureAutoTest(enableAfter = true) {
@@ -477,14 +648,30 @@ function renderProtocolBox() {
 function setProtocolCollapsed(collapsed) {
   const el = document.getElementById('proto-body');
   const btn = document.getElementById('proto-toggle-btn');
+  const sub = document.getElementById('proto-sub');
   if (!el || !btn) return;
-  el.classList.toggle('collapsed', Boolean(collapsed));
-  btn.textContent = collapsed ? t('protoExpand') : t('protoCollapse');
+  const hasFiles = selectedFiles.length > 0;
+  const isCollapsed = hasFiles && Boolean(collapsed);
+  el.classList.toggle('collapsed', isCollapsed);
+  btn.classList.toggle('collapsed', isCollapsed);
+  btn.disabled = !hasFiles;
+  const label = !hasFiles
+    ? t('protoCollapseDisabled')
+    : (isCollapsed ? t('protoExpand') : t('protoCollapse'));
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  if (sub) {
+    sub.textContent = isCollapsed ? t('protoSubCollapsed') : t('protoSub');
+  }
 }
 
 function toggleProtocol() {
   const el = document.getElementById('proto-body');
   if (!el) return;
+  if (selectedFiles.length === 0) {
+    setProtocolCollapsed(false);
+    return;
+  }
   setProtocolCollapsed(!el.classList.contains('collapsed'));
 }
 
@@ -858,6 +1045,35 @@ function confirmDiscardUnsaved(actionDesc = '') {
   }));
 }
 
+function updateClearSelectionBtn() {
+  const btn = document.getElementById('aside-clear-btn');
+  if (!btn) return;
+  const hasSel = selectedFiles.length > 0;
+  btn.disabled = !hasSel;
+  btn.style.opacity = hasSel ? '' : '0.4';
+  btn.style.cursor = hasSel ? '' : 'default';
+}
+
+function scrollToCodeBlock(filePath) {
+  const view = document.getElementById('code-view');
+  const block = view && view.querySelector(`.code-block[data-file="${CSS.escape(filePath)}"]`);
+  if (!block) return;
+  block.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const prevTransition = block.style.transition;
+  const prevBorder = block.style.borderColor;
+  const prevShadow = block.style.boxShadow;
+  block.style.transition = 'border-color 0.25s ease, box-shadow 0.25s ease';
+  block.style.borderColor = 'var(--sc-accent, #0e639c)';
+  block.style.boxShadow = '0 0 0 1px var(--sc-accent, #0e639c)';
+  setTimeout(() => {
+    block.style.borderColor = prevBorder;
+    block.style.boxShadow = prevShadow;
+    setTimeout(() => {
+      block.style.transition = prevTransition;
+    }, 260);
+  }, 900);
+}
+
 async function toggleFile(f) {
   const isRemoving = selectedFiles.includes(f);
   if (isRemoving && editDrafts.has(f)) {
@@ -872,6 +1088,9 @@ async function toggleFile(f) {
   }
   renderFileList();
   await renderCodeView();
+  if (!isRemoving && selectedFiles.includes(f)) {
+    scrollToCodeBlock(f);
+  }
 }
 
 async function clearSelection() {
@@ -883,16 +1102,21 @@ async function clearSelection() {
   await renderCodeView();
 }
 
+let codeViewRenderSeq = 0;
+
 async function renderCodeView() {
+  const renderSeq = ++codeViewRenderSeq;
+  updateClearSelectionBtn();
   const view = document.getElementById('code-view');
   const statsEl = document.getElementById('sel-stats');
-  if (selectedFiles.length === 0) {
+  const filesSnapshot = [...selectedFiles];
+  if (filesSnapshot.length === 0) {
     setProtocolCollapsed(false);
   } else if (prevSelectedCount === 0) {
     setProtocolCollapsed(true);
   }
-  prevSelectedCount = selectedFiles.length;
-  if (!selectedFiles.length) {
+  prevSelectedCount = filesSnapshot.length;
+  if (!filesSnapshot.length) {
     statsEl.textContent = t('statsEmpty');
     statsEl.className = 'stat-pill';
     statsEl.title = '';
@@ -902,7 +1126,7 @@ async function renderCodeView() {
   const parts = [];
   const viewerMounts = [];
   let totalChars = 0;
-  for (const f of selectedFiles) {
+  for (const f of filesSnapshot) {
     let data;
     try {
       const res = await fetch('/api/file?path=' + encodeURIComponent(f));
@@ -910,6 +1134,8 @@ async function renderCodeView() {
     } catch (e) {
       data = { error: e.message || t('netReqFail') };
     }
+    if (renderSeq !== codeViewRenderSeq) return;
+    const closeBtnHtml = `<button type="button" class="secondary btn-close-file" data-file="${escapeHtml(f)}" title="${escapeHtml(t('tipCloseFile'))}" aria-label="${escapeHtml(t('tipCloseFile'))}">×</button>`;
     const viewer = !data.error ? getViewerModule(f) : null;
     if (viewer) {
       const mountIdx = viewerMounts.length;
@@ -919,6 +1145,7 @@ async function renderCodeView() {
         <div class="code-block" data-file="${escapeHtml(f)}">
           <div class="code-header">
             <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(tag)}) ===</span>
+            <div class="code-header-actions">${closeBtnHtml}</div>
           </div>
           <div class="viewer-mount" data-viewer-idx="${mountIdx}">
             <div class="muted" style="padding:14px;">Loading viewer...</div>
@@ -934,7 +1161,7 @@ async function renderCodeView() {
     const canReadMode = !data.error && isReadableTextFile(f);
     const isReading = canReadMode && readingModeFiles.has(f);
     const readBtnHtml = canReadMode
-      ? `<button class="secondary btn-toggle-read" data-file="${escapeHtml(f)}" title="${escapeHtml(isReading ? t('tipToggleCode') : t('tipToggleReading'))}">${isReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(isReading ? t('btnCodeMode') : t('btnReadingMode'))}</span></button>`
+      ? `<div class="mode-seg" role="group"><button type="button" class="btn-mode-seg${isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="read" title="${escapeHtml(t('tipToggleReading'))}">${TREE_ICONS.readMode}<span>${escapeHtml(t('btnReadingMode'))}</span></button><button type="button" class="btn-mode-seg${!isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="code" title="${escapeHtml(t('tipToggleCode'))}">${TREE_ICONS.codeMode}<span>${escapeHtml(t('btnCodeMode'))}</span></button></div>`
       : '';
     const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
     const isBinaryImage = isBinaryImageFile(f);
@@ -952,6 +1179,7 @@ async function renderCodeView() {
               ${readBtnHtml}
               <button class="btn-save-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnSaveInline'))}</button>
               <button class="secondary btn-cancel-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnCancel'))}</button>
+              ${closeBtnHtml}
             </div>
           </div>
           <textarea class="code-editor" data-file="${escapeHtml(f)}" data-hash="${escapeHtml(draftHash)}" rows="${editorRows}" spellcheck="false">${escapeHtml(draftVal)}</textarea>
@@ -959,8 +1187,8 @@ async function renderCodeView() {
       `);
     } else {
       const editBtnHtml = (data.error || isBinaryImage)
-        ? ''
-        : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button></div>`;
+        ? `<div class="code-header-actions">${closeBtnHtml}</div>`
+        : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button>${closeBtnHtml}</div>`;
       if (isReading && isMarkdownFile(f) && !data.error) {
         const mountIdx = viewerMounts.length;
         viewerMounts.push({
@@ -1000,10 +1228,11 @@ async function renderCodeView() {
       }
     }
   }
+  if (renderSeq !== codeViewRenderSeq) return;
   const estTokens = Math.round(totalChars / 3.5);
   const tokenLabel = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
   statsEl.textContent = t('statsSelected', {
-    count: selectedFiles.length,
+    count: filesSnapshot.length,
     chars: totalChars.toLocaleString(),
     tokens: tokenLabel,
   });
@@ -1019,23 +1248,31 @@ async function renderCodeView() {
   }
   view.innerHTML = parts.join('');
   bindInlineEditEvents(view);
+  const viewerTasks = [];
   for (const m of viewerMounts) {
     const mountEl = view.querySelector(`.viewer-mount[data-viewer-idx="${m.idx}"]`);
     if (!mountEl) continue;
-    m.viewer.loader().then(mod => {
-      if (mod && typeof mod.render === 'function') {
-        mod.render(mountEl, {
-          path: m.file,
-          content: m.content ?? (m.data && m.data.content) ?? '',
-          rawUrl: '/api/raw?path=' + encodeURIComponent(m.file),
-          sizeLabel: m.data.size_label || '',
-          sizeBytes: m.data.size_bytes || 0,
-          onNavigate: (targetPath, hash) => openLinkedFile(targetPath, hash),
-        });
-      }
-    }).catch(err => {
-      mountEl.innerHTML = `<div class="err-box" style="margin:10px;">${escapeHtml(err.message || 'Viewer load failed')}</div>`;
-    });
+    viewerTasks.push(
+      m.viewer.loader().then(async mod => {
+        if (renderSeq !== codeViewRenderSeq) return;
+        if (mod && typeof mod.render === 'function') {
+          await mod.render(mountEl, {
+            path: m.file,
+            content: m.content ?? (m.data && m.data.content) ?? '',
+            rawUrl: '/api/raw?path=' + encodeURIComponent(m.file),
+            sizeLabel: m.data.size_label || '',
+            sizeBytes: m.data.size_bytes || 0,
+            onNavigate: (targetPath, hash) => openLinkedFile(targetPath, hash),
+          });
+        }
+      }).catch(err => {
+        if (renderSeq !== codeViewRenderSeq) return;
+        mountEl.innerHTML = `<div class="err-box" style="margin:10px;">${escapeHtml(err.message || 'Viewer load failed')}</div>`;
+      })
+    );
+  }
+  if (viewerTasks.length) {
+    await Promise.all(viewerTasks);
   }
 }
 
@@ -1120,22 +1357,27 @@ async function openLinkedFile(targetPath, hash = '') {
 }
 
 function bindInlineEditEvents(view) {
-  view.querySelectorAll('.btn-toggle-read').forEach(btn => {
+  view.querySelectorAll('.btn-mode-seg').forEach(btn => {
     btn.onclick = async () => {
       const f = btn.dataset.file;
+      const targetReading = btn.dataset.mode === 'read';
+      if (targetReading === readingModeFiles.has(f)) return;
       const block = btn.closest('.code-block');
       if (!block) return;
-      const nowReading = !readingModeFiles.has(f);
-      if (nowReading) readingModeFiles.add(f);
+      if (targetReading) readingModeFiles.add(f);
       else readingModeFiles.delete(f);
       saveReadingModeFiles();
       if (isMarkdownFile(f)) {
         await renderCodeView();
         return;
       }
-      block.classList.toggle('reading-mode', nowReading);
-      btn.innerHTML = `${nowReading ? TREE_ICONS.codeMode : TREE_ICONS.readMode}<span>${escapeHtml(nowReading ? t('btnCodeMode') : t('btnReadingMode'))}</span>`;
-      btn.title = nowReading ? t('tipToggleCode') : t('tipToggleReading');
+      block.classList.toggle('reading-mode', targetReading);
+      const seg = btn.closest('.mode-seg');
+      if (seg) {
+        seg.querySelectorAll('.btn-mode-seg').forEach(b => {
+          b.classList.toggle('active', (b.dataset.mode === 'read') === targetReading);
+        });
+      }
     };
   });
 
@@ -1160,6 +1402,14 @@ function bindInlineEditEvents(view) {
 
   view.querySelectorAll('.btn-save-inline').forEach(btn => {
     btn.onclick = () => saveInlineEdit(btn.dataset.file);
+  });
+
+  view.querySelectorAll('.btn-close-file').forEach(btn => {
+    btn.onclick = () => {
+      if (selectedFiles.includes(btn.dataset.file)) {
+        toggleFile(btn.dataset.file);
+      }
+    };
   });
 
   view.querySelectorAll('textarea.code-editor').forEach(ta => {
@@ -1302,6 +1552,8 @@ async function previewPatchText(rawText) {
 
   let html = '';
   let hasError = false;
+  let hasSyntaxError = false;
+  let hasActualChange = false;
   const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
   const missingEndMarker = data.has_end_marker === false;
   const failedLines = [];
@@ -1326,7 +1578,13 @@ async function previewPatchText(rawText) {
       html += `<div class="err-box"><strong>${escapeHtml(item.file)}</strong>：${escapeHtml(item.error)}</div>`;
       continue;
     }
-    pendingChanges.push({ file: item.file, mode: item.mode, new_content: item.new_content, base_hash: item.base_hash });
+    const itemHasChange = item.has_change !== undefined
+      ? Boolean(item.has_change)
+      : Boolean((item.diff && item.diff.length > 0) || item.mode === 'DELETE' || item.is_new_file);
+    if (itemHasChange) {
+      pendingChanges.push({ file: item.file, mode: item.mode, new_content: item.new_content, base_hash: item.base_hash });
+      hasActualChange = true;
+    }
     const diffHtml = item.diff.length
       ? item.diff.map(line => {
           let cls = 'diff-line';
@@ -1337,8 +1595,19 @@ async function previewPatchText(rawText) {
         }).join('')
       : `<div class="diff-line muted">${escapeHtml(t('diffNoChange'))}</div>`;
 
-    const warnHtml = (item.warnings && item.warnings.length)
-      ? `<div class="warn-box" style="margin:8px; border-radius:4px;">${escapeHtml(t('diffIntegrityWarn'))}<br>${item.warnings.map(w => '- ' + escapeHtml(w)).join('<br>')}</div>`
+    const syntaxErrors = (item.syntax_errors && item.syntax_errors.length)
+      ? item.syntax_errors
+      : (item.warnings || []).filter(w => /^(Python|JSON) syntax error/i.test(w));
+    const otherWarnings = (item.warnings || []).filter(w => !syntaxErrors.includes(w));
+    if (syntaxErrors.length) {
+      hasSyntaxError = true;
+      syntaxErrors.forEach(err => failedLines.push(`- ${item.file}：${err}`));
+    }
+    const syntaxErrHtml = syntaxErrors.length
+      ? `<div class="err-box" style="margin:8px; border-radius:4px;">${escapeHtml(t('diffSyntaxError'))}<br>${syntaxErrors.map(w => '- ' + escapeHtml(w)).join('<br>')}</div>`
+      : '';
+    const warnHtml = otherWarnings.length
+      ? `<div class="warn-box" style="margin:8px; border-radius:4px;">${escapeHtml(t('diffIntegrityWarn'))}<br>${otherWarnings.map(w => '- ' + escapeHtml(w)).join('<br>')}</div>`
       : '';
     html += `
       <div class="diff-card">
@@ -1346,23 +1615,28 @@ async function previewPatchText(rawText) {
           <span>${escapeHtml(item.file)} ${item.mode === 'DELETE' ? escapeHtml(t('diffTagDelete')) : (item.is_new_file ? escapeHtml(t('diffTagNew')) : '')}</span>
           <span class="muted">${item.mode}</span>
         </div>
+        ${syntaxErrHtml}
         ${warnHtml}
         <div class="diff-pre">${diffHtml}</div>
       </div>
     `;
   }
 
-  if (hasError) {
-    window.__LAST_PATCH_FIX_PROMPT__ = t('patchMatchFixPrompt', { list: failedLines.join('\n') });
+  const allNoChange = !hasError && !hasSyntaxError && data.items.length > 0 && !hasActualChange;
+  if (hasError || hasSyntaxError) {
+    window.__LAST_PATCH_FIX_PROMPT__ = t(hasError ? 'patchMatchFixPrompt' : 'patchSyntaxFixPrompt', { list: failedLines.join('\n') });
+    const blockMsg = hasError ? t('patchMatchBlocked') : t('patchSyntaxBlocked');
     html = `
-      <div class="warn-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-        <span>${escapeHtml(t('patchMatchBlocked'))}</span>
+      <div class="${hasSyntaxError && !hasError ? 'err-box' : 'warn-box'}" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <span>${escapeHtml(blockMsg)}</span>
         <button class="secondary" style="white-space:nowrap;" onclick="copyPatchFixPrompt()">${escapeHtml(t('btnCopyFixPrompt'))}</button>
       </div>` + html;
+  } else if (allNoChange) {
+    html = `<div class="warn-box">${escapeHtml(t('patchAllNoChange'))}</div>` + html;
   }
   body.innerHTML = html;
   updateAutoTestBtn();
-  window.__DIFF_APPLY_BLOCKED__ = projectMismatch || hasError || pendingChanges.length === 0;
+  window.__DIFF_APPLY_BLOCKED__ = projectMismatch || hasError || hasSyntaxError || allNoChange || pendingChanges.length === 0;
   window.__DIFF_MISSING_END__ = missingEndMarker;
   updateApplyBtnState();
   document.getElementById('diff-modal').classList.add('open');
@@ -1389,6 +1663,10 @@ async function copyPatchFixPrompt() {
 
 async function applyChanges() {
   if (!pendingChanges.length) return;
+  if (autoTestSaving) {
+    showToast(t('autoTestSavingWait'), 'warn');
+    return;
+  }
   showLoading(t('loadingApply'));
   let data;
   try {
@@ -2400,28 +2678,46 @@ async function copyDevAskAiPrompt() {
 }
 
 function syncDevPinHubState() {
-  const cmd = (document.getElementById('dev-cmd-input')?.value || '').trim();
-  const url = (document.getElementById('dev-url-input')?.value || '').trim();
+  const cmdEl = document.getElementById('dev-cmd-input');
+  const urlEl = document.getElementById('dev-url-input');
+  const autoRestartEl = document.getElementById('dev-auto-restart-cb');
+  const autoRestartLabel = document.getElementById('dev-auto-restart-label');
   const pinEl = document.getElementById('dev-pin-hub-cb');
   const labelEl = document.getElementById('dev-pin-hub-label');
+  const askAiBtn = document.getElementById('dev-ask-ai-btn');
   const saveBtn = document.getElementById('dev-save-btn');
   const startBtn = document.getElementById('dev-start-btn');
+  const lockHintEl = document.getElementById('dev-running-lock-hint');
+  const cmd = (cmdEl?.value || '').trim();
+  const url = (urlEl?.value || '').trim();
   const hasCmd = Boolean(cmd);
   const hasSavedCfg = Boolean((metaInfo.dev_server_cmd || '').trim() || (metaInfo.dev_server_url || '').trim());
   const isRunning = Boolean(lastDevStatus && lastDevStatus.running);
+  if (cmdEl) cmdEl.disabled = isRunning;
+  if (urlEl) urlEl.disabled = isRunning;
+  if (autoRestartEl) autoRestartEl.disabled = isRunning;
+  if (autoRestartLabel) {
+    autoRestartLabel.style.opacity = isRunning ? '0.55' : '';
+    autoRestartLabel.style.cursor = isRunning ? 'not-allowed' : 'pointer';
+  }
   if (pinEl) {
-    pinEl.disabled = !hasCmd;
+    pinEl.disabled = isRunning || !hasCmd;
     if (!hasCmd) pinEl.checked = false;
   }
   if (labelEl) {
-    labelEl.style.opacity = hasCmd ? '' : '0.45';
-    labelEl.style.cursor = hasCmd ? 'pointer' : 'not-allowed';
+    const pinDisabled = isRunning || !hasCmd;
+    labelEl.style.opacity = pinDisabled ? '0.45' : '';
+    labelEl.style.cursor = pinDisabled ? 'not-allowed' : 'pointer';
   }
+  if (askAiBtn) askAiBtn.disabled = isRunning;
   if (saveBtn) {
-    saveBtn.disabled = !hasCmd && !url && !hasSavedCfg;
+    saveBtn.disabled = isRunning || (!hasCmd && !url && !hasSavedCfg);
   }
   if (startBtn) {
     startBtn.disabled = isRunning || !hasCmd;
+  }
+  if (lockHintEl) {
+    lockHintEl.style.display = isRunning ? 'block' : 'none';
   }
   updateDevCmdHint();
 }
@@ -2509,6 +2805,10 @@ async function openDevModal() {
 }
 
 async function saveDevConfig(silent = false) {
+  if (lastDevStatus && lastDevStatus.running) {
+    if (!silent) showToast(t('devRunningLockHint'), 'warn');
+    return false;
+  }
   const command = (document.getElementById('dev-cmd-input')?.value || '').trim();
   const urlEl = document.getElementById('dev-url-input');
   const url = normalizeDevUrl(urlEl?.value || '');
@@ -2561,7 +2861,6 @@ async function startDevServerAction() {
 }
 
 async function restartDevServerAction() {
-  await saveDevConfig(true);
   try {
     const res = await fetch('/api/dev/restart', {
       method: 'POST',
@@ -2707,6 +3006,7 @@ function renderCmdHelp() {
     ['/run <cmd>', t('cmdRunDesc')],
     ['/save <name>', t('cmdSaveDesc')],
     ['/select <keyword>', t('cmdSelectDesc')],
+    ['/settings', t('cmdSettingsDesc')],
     ['/snaps', t('cmdSnapsDesc')],
     ['/theme [light|dark]', getLang() === 'en' ? 'Switch Light / Dark color mode' : '切换白天 / 暗黑界面主题'],
     ['/trash', t('cmdTrashDesc')],
@@ -2771,25 +3071,8 @@ async function runCmdPalette(raw) {
 
   if (cmd === '/lang' || cmd === 'lang') {
     const target = arg ? arg.toLowerCase() : (getLang() === 'zh' ? 'en' : 'zh');
-    const next = setLang(target);
-    const saveVal = (target === 'zh' || target === 'en' || target === 'auto') ? target : next;
-    metaInfo.lang = saveVal;
-    try {
-      await fetch('/api/lang', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lang: saveVal }),
-      });
-    } catch (e) {}
-    applyI18n();
-    updateProjectVersionBadge();
-    updateAutoTestBtn();
-    renderProtocolBox();
-    renderFileList();
-    renderProjectTree();
-    await renderCodeView();
     closeModal('cmd-modal');
-    showToast(t('langSwitched', { lang: next === 'zh' ? t('langNameZh') : t('langNameEn') }), 'success');
+    await onSettingsLangChange(target);
     return;
   }
 
@@ -3003,6 +3286,11 @@ async function runCmdPalette(raw) {
     return;
   }
 
+  if (cmd === '/settings' || cmd === '/setting') {
+    closeModal('cmd-modal');
+    openSettingsModal();
+    return;
+  }
   if (cmd === '/theme') {
     closeModal('cmd-modal');
     toggleColorMode(arg.toLowerCase());

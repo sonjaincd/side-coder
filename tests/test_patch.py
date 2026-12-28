@@ -295,6 +295,93 @@ class TestPatchAndIntegrity(unittest.TestCase):
             side_server.parse_patch_payload(raw)
         self.assertIn("unclosed SEARCH/REPLACE", str(ctx.exception))
 
+    def test_multi_file_patch_rejects_ambiguous_boundary_markers(self):
+        raw_same = (
+            "PROJECT: demo-proj\n"
+            "FILE: hi.txt\n"
+            "MODE: FULL\n"
+            "hello\n"
+            "PROJECT: demo-proj\n"
+            "FILE: next.txt\n"
+            "MODE: FULL\n"
+            "world\n"
+            "=== END ===\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            side_server.parse_patch_payload(raw_same)
+        self.assertIn("repeated PROJECT declaration", str(ctx.exception))
+
+        raw_conflict = (
+            "PROJECT: demo-proj\n"
+            "FILE: hi.txt\n"
+            "MODE: FULL\n"
+            "hello\n"
+            "PROJECT: other-proj\n"
+            "FILE: other.txt\n"
+            "MODE: FULL\n"
+            "bye\n"
+            "=== END ===\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            side_server.parse_patch_payload(raw_conflict)
+        self.assertIn("repeated PROJECT declaration", str(ctx.exception))
+
+        raw_concat = (
+            "PROJECT: demo-proj\n"
+            "FILE: first.md\n"
+            "MODE: FULL\n"
+            "# Hello\n"
+            "=== END ===\n"
+            "FILE: second.md\n"
+            "MODE: FULL\n"
+            "# Next\n"
+            "=== END ===\n"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            side_server.parse_patch_payload(raw_concat)
+        self.assertIn("END marker before FILE", str(ctx.exception))
+
+    def test_full_mode_preserves_trailing_newline_and_skips_unchanged(self):
+        unchanged = self.root / "keep.txt"
+        unchanged.write_text("hello\n", encoding="utf-8", newline="\n")
+        other = self.root / "edit.txt"
+        other.write_text("old\n", encoding="utf-8", newline="\n")
+
+        raw = (
+            "PROJECT: demo-proj\n"
+            "FILE: keep.txt\n"
+            "MODE: FULL\n"
+            "hello\n"
+            "FILE: edit.txt\n"
+            "MODE: FULL\n"
+            "new\n"
+            "=== END ===\n"
+        )
+        preview = side_server.preview_operations(raw)
+        keep_item, edit_item = preview["items"]
+        self.assertFalse(keep_item["has_change"])
+        self.assertEqual(keep_item["diff"], [])
+        self.assertEqual(keep_item["new_content"], "hello\n")
+        self.assertTrue(edit_item["has_change"])
+
+        res = side_server.backup_and_write([
+            {
+                "file": keep_item["file"],
+                "mode": keep_item["mode"],
+                "new_content": keep_item["new_content"],
+                "base_hash": keep_item["base_hash"],
+            },
+            {
+                "file": edit_item["file"],
+                "mode": edit_item["mode"],
+                "new_content": edit_item["new_content"],
+                "base_hash": edit_item["base_hash"],
+            },
+        ])
+        self.assertEqual(res["written"], ["edit.txt"])
+        self.assertEqual(unchanged.read_text(encoding="utf-8"), "hello\n")
+        self.assertEqual(other.read_text(encoding="utf-8"), "new")
+
 
 if __name__ == "__main__":
     unittest.main()
