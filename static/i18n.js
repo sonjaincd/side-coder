@@ -46,7 +46,10 @@
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && MESSAGES[saved]) return saved;
+      if (saved) {
+        if (MESSAGES[saved]) return saved;
+        localStorage.removeItem(STORAGE_KEY);
+      }
     } catch (e) {}
     if (BOOT.source === 'global' && BOOT.code && MESSAGES[BOOT.code]) {
       return BOOT.code;
@@ -79,14 +82,16 @@
   }
 
   function getI18nState() {
+    const rawSaved = BOOT.saved_lang || 'auto';
+    const savedLang = (rawSaved === 'auto' || MESSAGES[rawSaved]) ? rawSaved : 'auto';
     return {
       source: BOOT.source || 'builtin',
       file: BOOT.file || '',
-      code: BOOT.code || getLang(),
-      name: BOOT.name || '',
+      code: (BOOT.code && MESSAGES[BOOT.code]) ? BOOT.code : getLang(),
+      name: (BOOT.code && MESSAGES[BOOT.code]) ? (BOOT.name || '') : '',
       builtinLocales: Array.isArray(BOOT.builtin_locales) ? BOOT.builtin_locales : [],
       globalLocales: Array.isArray(BOOT.global_locales) ? BOOT.global_locales : [],
-      savedLang: BOOT.saved_lang || 'auto',
+      savedLang,
       browserRawLang: getBrowserRawLang(),
     };
   }
