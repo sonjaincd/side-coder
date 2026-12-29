@@ -60,14 +60,21 @@
   </aside>
   <div class="resizer" id="aside-resizer" title="拖拽调整宽度，双击恢复默认"></div>
   <main>
+    <div id="dup-tab-banner" style="display:none; margin-bottom:10px; padding:8px 12px; border-radius:6px; border:1px solid rgba(227,179,65,0.55); background:rgba(210,153,34,0.14); color:#e3b341; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px;">
+      <span id="dup-tab-text"></span>
+      <button type="button" class="secondary" style="padding:2px 8px; font-size:12px;" onclick="dismissDupTabBanner()" data-i18n="btnClose">关闭</button>
+    </div>
+    <div id="lang-banner" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(56,189,248,0.08); align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px;"></div>
     <div class="proto-card">
       <div class="proto-head">
         <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span id="proto-sub" data-i18n="protoSub">（修改代码前请保持展开，便于 AI 读取）</span></span>
-        <div style="display:flex; gap:6px; flex-shrink:0;">
+        <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
+          <button class="secondary" id="proto-rules-btn" style="padding:2px 8px; font-size:12px;" onclick="openCustomRulesModal()" data-i18n="protoRulesBtn">交流设定</button>
           <button class="secondary proto-toggle-btn" id="proto-toggle-btn" onclick="toggleProtocol()" title="收起" aria-label="收起"><svg class="ui-ico proto-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
         </div>
       </div>
       <pre class="proto-body" id="proto-body"></pre>
+      <pre class="proto-body" id="proto-rules-pin" style="display:none; border-top:1px dashed rgba(128,128,128,0.28); padding-top:8px;"></pre>
     </div>
     <div id="run-card" class="run-card" style="display:none;">
       <div class="run-head">
@@ -284,12 +291,13 @@
           <div class="settings-info">
             <div class="settings-label" data-i18n="settingsLangLabel">界面语言</div>
           </div>
-          <div class="settings-control">
+          <div class="settings-control" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <select id="set-lang" class="settings-select" onchange="onSettingsLangChange(this.value)">
               <option value="auto" data-i18n="settingsLangAuto">跟随浏览器</option>
               <option value="zh">中文</option>
               <option value="en">English</option>
             </select>
+            <button type="button" class="secondary" id="set-lang-create-btn" style="padding:4px 8px; font-size:12px;" onclick="closeModal('settings-modal'); startCustomLangTrial()">+ Custom</button>
           </div>
         </div>
         <div class="settings-row">
@@ -320,10 +328,66 @@
           </div>
         </div>
       </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title" data-i18n="settingsSecCustomRules">自定义 AI 交流设定</div>
+        <div class="settings-row">
+          <div class="settings-info">
+            <div class="settings-label" data-i18n="settingsSecCustomRules">自定义 AI 交流设定</div>
+            <div class="settings-desc" id="set-rules-summary" data-i18n="settingsRulesSummaryNone">暂未配置全局或项目交流设定</div>
+          </div>
+          <button type="button" class="secondary" style="flex-shrink:0;" onclick="closeModal('settings-modal'); openCustomRulesModal()" data-i18n="settingsManageRulesBtn">管理设定</button>
+        </div>
+      </div>
     </div>
     <div class="modal-foot" style="justify-content:space-between;">
       <button type="button" class="secondary" onclick="resetUiSettings()" data-i18n="settingsResetBtn">恢复默认</button>
       <button type="button" class="secondary" data-i18n="btnClose" onclick="closeModal('settings-modal')">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 自定义 AI 交流设定弹窗 -->
+<div class="modal-mask" id="custom-rules-modal" onclick="if (event.target === this) closeModal('custom-rules-modal')">
+  <div class="modal" style="max-width:600px;">
+    <div class="modal-head">
+      <span data-i18n="settingsSecCustomRules">自定义 AI 交流设定</span>
+      <button class="secondary" data-i18n="btnClose" onclick="closeModal('custom-rules-modal')">关闭</button>
+    </div>
+    <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="muted" style="font-size:12px;" data-i18n="settingsCustomRulesDesc">自动注入顶部 AI 协议；全局与项目设定同时生效，冲突以项目为准</div>
+
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <strong style="font-size:13px;" data-i18n="settingsGlobalRulesLabel">全局设定（所有项目生效）</strong>
+          <button type="button" class="secondary" id="set-rules-global-toggle-btn" style="padding:3px 8px; font-size:12px;" onclick="toggleGlobalRulesEditor()" data-i18n="settingsEditGlobalBtn">编辑全局</button>
+        </div>
+        <pre id="set-rules-global-preview" style="margin:0; padding:8px 10px; border-radius:6px; background:rgba(128,128,128,0.1); font-family:Consolas,monospace; font-size:12px; white-space:pre-wrap; word-break:break-word; max-height:110px; overflow:auto; color:#9e9e9e;"></pre>
+        <div id="set-rules-global-editor" style="display:none; flex-direction:column; gap:6px;">
+          <textarea id="set-rules-global-input" class="git-input" rows="5" style="resize:vertical; font-family:Consolas,monospace; font-size:12px; line-height:1.5;" oninput="updateCustomRulesCount('global')" data-i18n-placeholder="settingsCustomRulesPlaceholder" placeholder="直接用自然语言写下你的交流习惯即可。例如：&#10;我输入 1 表示已勾选文件，请继续；输入 9 表示已应用补丁，进入下一步；输入 0 表示等等，让我想想。"></textarea>
+          <div style="display:flex; align-items:center; justify-content:flex-end; gap:6px;">
+            <span id="set-rules-global-count" class="muted" style="font-size:11px; margin-right:auto;">0 / 4000</span>
+            <button type="button" class="secondary" style="padding:3px 8px; font-size:12px;" onclick="fillCustomRulesExample('global')" data-i18n="settingsFillExampleBtn">填入示例</button>
+            <button type="button" class="secondary" style="padding:3px 8px; font-size:12px;" onclick="toggleGlobalRulesEditor(false)" data-i18n="btnCancel">取消</button>
+            <button type="button" style="padding:3px 10px; font-size:12px;" onclick="saveGlobalCustomRules()" data-i18n="settingsSaveGlobalBtn">保存全局</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:6px; border-top:1px solid rgba(128,128,128,0.2); padding-top:12px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <strong style="font-size:13px;" data-i18n="settingsProjectRulesLabel">当前项目设定</strong>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="set-rules-project-count" class="muted" style="font-size:11px;">0 / 4000</span>
+            <button type="button" class="secondary" id="set-rules-example-btn" style="padding:3px 8px; font-size:12px;" onclick="fillCustomRulesExample('project')" data-i18n="settingsFillExampleBtn">填入示例</button>
+          </div>
+        </div>
+        <textarea id="set-rules-project-input" class="git-input" rows="5" style="resize:vertical; font-family:Consolas,monospace; font-size:12px; line-height:1.5;" oninput="updateCustomRulesCount('project')" data-i18n-placeholder="settingsCustomRulesPlaceholder" placeholder="直接用自然语言写下你的交流习惯即可。例如：&#10;我输入 1 表示已勾选文件，请继续；输入 9 表示已应用补丁，进入下一步；输入 0 表示等等，让我想想。"></textarea>
+      </div>
+    </div>
+    <div class="modal-foot" style="justify-content:space-between;">
+      <button type="button" class="secondary" data-i18n="btnClose" onclick="closeModal('custom-rules-modal')">关闭</button>
+      <button type="button" id="set-rules-project-save-btn" onclick="saveProjectCustomRules()" data-i18n="settingsSaveProjectBtn">保存项目设定</button>
     </div>
   </div>
 </div>

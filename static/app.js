@@ -50,10 +50,13 @@ let metaInfo = {
   project: "",
   project_version: "0.1.0",
   root: "",
+  readonly: false,
   theme_enabled: true,
   theme: "",
   depth: "light",
   lang: "auto",
+  custom_ai_rules_global: "",
+  custom_ai_rules_project: "",
   auto_test_enabled: false,
   auto_test_cmd: "",
   dev_server_cmd: "",
@@ -95,21 +98,41 @@ async function syncProjectThemeFromMeta() {
       metaInfo.theme !== latest.theme ||
       metaInfo.depth !== latest.depth;
     const prevLang = getLang();
+    const prevReadonly = Boolean(metaInfo.readonly);
+    const prevGlobalRules = String(metaInfo.custom_ai_rules_global || '');
+    const prevProjectRules = String(metaInfo.custom_ai_rules_project || '');
     metaInfo.theme_enabled = latest.theme_enabled;
     metaInfo.theme = latest.theme;
     metaInfo.depth = latest.depth;
+    metaInfo.readonly = Boolean(latest.readonly);
+    metaInfo.custom_ai_rules_global = String(latest.custom_ai_rules_global || '');
+    metaInfo.custom_ai_rules_project = String(latest.custom_ai_rules_project || '');
     if (latest.project_version) {
       metaInfo.project_version = latest.project_version;
     }
-    if (latest.lang === 'zh' || latest.lang === 'en' || latest.lang === 'auto') {
-      metaInfo.lang = latest.lang;
-      setLang(latest.lang);
+    if (typeof latest.lang === 'string' && latest.lang.trim()) {
+      metaInfo.lang = latest.lang.trim().toLowerCase();
+      setLang(metaInfo.lang);
     }
     if (changed) applyProjectTheme();
     updateProjectVersionBadge();
+    if (metaInfo.readonly !== prevReadonly) {
+      applyReadOnlyUi();
+      renderProtocolBox();
+      renderFileList();
+      renderCodeView();
+    } else if (
+      metaInfo.custom_ai_rules_global !== prevGlobalRules ||
+      metaInfo.custom_ai_rules_project !== prevProjectRules
+    ) {
+      renderProtocolBox();
+      syncSettingsModal(false);
+      syncCustomRulesSettingsUi(false);
+    }
     if (getLang() !== prevLang) {
       applyI18n();
       updateProjectVersionBadge();
+      applyReadOnlyUi();
       updateAutoTestBtn();
       renderProtocolBox();
       renderFileList();
@@ -136,14 +159,19 @@ async function init() {
   document.title = `${metaInfo.project} - Side Coder`;
   document.getElementById('proj-name').textContent = metaInfo.project;
   document.getElementById('proj-root').textContent = metaInfo.root;
-  if (metaInfo.lang === 'zh' || metaInfo.lang === 'en' || metaInfo.lang === 'auto') {
-    setLang(metaInfo.lang);
+  if (typeof metaInfo.lang === 'string' && metaInfo.lang.trim()) {
+    setLang(metaInfo.lang.trim().toLowerCase());
+  }
+  const activeInitLang = getLang();
+  if (activeInitLang && activeInitLang !== 'en') {
+    try { localStorage.setItem('code_desk_last_non_en_lang', activeInitLang); } catch (e) {}
   }
   initColorMode();
   initCodeFontSize();
   applyProjectTheme();
   applyI18n();
   updateProjectVersionBadge();
+  applyReadOnlyUi();
   initAsideResizer();
   loadReadingModeFiles();
   updateAutoTestBtn();
@@ -153,6 +181,8 @@ async function init() {
     exit_code: null,
   });
   renderProtocolBox();
+  renderLangBanner();
+  initDuplicateTabGuard();
   await refreshFiles();
   startClipboardWatcher();
 }
@@ -163,6 +193,45 @@ function updateProjectVersionBadge() {
   const ver = metaInfo.project_version || '0.1.0';
   vEl.textContent = t('projectVersionBadge', { version: ver });
   vEl.style.display = '';
+}
+
+function isReadOnly() {
+  return Boolean(metaInfo && metaInfo.readonly);
+}
+
+function applyReadOnlyUi() {
+  const ro = isReadOnly();
+  document.body.classList.toggle('readonly-mode', ro);
+  const vEl = document.getElementById('proj-version');
+  if (vEl && vEl.parentNode) {
+    let badge = document.getElementById('proj-readonly-badge');
+    if (ro) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.id = 'proj-readonly-badge';
+        badge.style.cssText = 'font-size:11px; color:#e3b341; background:rgba(210,153,34,0.18); border:1px solid rgba(210,153,34,0.55); padding:1px 6px; border-radius:4px; font-weight:600; flex-shrink:0;';
+        vEl.insertAdjacentElement('afterend', badge);
+      }
+      badge.textContent = t('readonlyBadge');
+      badge.style.display = '';
+    } else if (badge) {
+      badge.style.display = 'none';
+    }
+  }
+  const selectors = [
+    'button[onclick*="undoLastChange"]',
+    'button[onclick*="previewFromClipboard"]',
+    'button[onclick*="openPasteModal"]',
+    'button[onclick*="openGitModal"]',
+    'button[onclick*="openDevModal"]',
+    'button[onclick*="exportProjectZip"]',
+    'button[onclick*="createEntry"]',
+  ];
+  selectors.forEach(sel => {
+    document.querySelectorAll(sel).forEach(el => {
+      el.style.display = ro ? 'none' : '';
+    });
+  });
 }
 
 const COLOR_MODE_STORAGE_KEY = 'code_desk_color_mode';
@@ -243,8 +312,26 @@ function syncSettingsModal(syncCmdInput = false) {
 
   const langSel = document.getElementById('set-lang');
   if (langSel) {
-    const rawLang = metaInfo.lang || 'auto';
-    langSel.value = ['auto', 'zh', 'en'].includes(rawLang) ? rawLang : 'auto';
+    const state = typeof getI18nState === 'function' ? getI18nState() : { builtinLocales: [], globalLocales: [], source: 'builtin' };
+    const builtins = state.builtinLocales && state.builtinLocales.length
+      ? state.builtinLocales
+      : [{ code: 'en', name: 'English' }, { code: 'zh', name: '中文' }];
+    const globals = state.globalLocales || [];
+    const opts = ['<option value="auto">' + escapeHtml(t('settingsLangAuto')) + '</option>'];
+    builtins.forEach(item => {
+      opts.push('<option value="' + escapeHtml(item.code) + '">' + escapeHtml(item.name) + ' (' + escapeHtml(item.code) + ')</option>');
+    });
+    globals.forEach(item => {
+      opts.push('<option value="' + escapeHtml(item.code) + '">' + escapeHtml(item.name) + ' (' + escapeHtml(item.code) + ') *</option>');
+    });
+    langSel.innerHTML = opts.join('');
+    const validVals = new Set(['auto', ...builtins.map(i => i.code), ...globals.map(i => i.code)]);
+    const rawLang = metaInfo.lang || state.savedLang || 'auto';
+    langSel.value = validVals.has(rawLang) ? rawLang : 'auto';
+    const createBtn = document.getElementById('set-lang-create-btn');
+    if (createBtn) {
+      createBtn.textContent = getLang() === 'zh' ? '+ 自定义语言' : '+ Custom';
+    }
   }
 
   const clipCb = document.getElementById('set-clip-watch');
@@ -255,6 +342,179 @@ function syncSettingsModal(syncCmdInput = false) {
   if (atCb) atCb.checked = Boolean(metaInfo.auto_test_enabled && metaInfo.auto_test_cmd);
   if (syncCmdInput && atCmd) {
     atCmd.value = metaInfo.auto_test_cmd || '';
+  }
+  syncCustomRulesSettingsUi('none');
+}
+
+const MAX_CUSTOM_AI_RULES_CHARS = 4000;
+
+function updateCustomRulesCount(scope) {
+  const isGlobal = scope === 'global';
+  const input = document.getElementById(isGlobal ? 'set-rules-global-input' : 'set-rules-project-input');
+  const countEl = document.getElementById(isGlobal ? 'set-rules-global-count' : 'set-rules-project-count');
+  if (!input || !countEl) return;
+  const len = Array.from(input.value.trim()).length;
+  countEl.textContent = `${len} / ${MAX_CUSTOM_AI_RULES_CHARS}`;
+  countEl.style.color = len > MAX_CUSTOM_AI_RULES_CHARS ? '#f48771' : '';
+}
+
+function openCustomRulesModal() {
+  const modal = document.getElementById('custom-rules-modal');
+  if (!modal) return;
+  modal.classList.add('open');
+  syncCustomRulesSettingsUi('all');
+}
+
+function syncCustomRulesSettingsUi(syncMode = 'none') {
+  const mode = syncMode === true ? 'all' : (syncMode === false ? 'none' : String(syncMode || 'none'));
+  const gText = String(metaInfo.custom_ai_rules_global || '').trim();
+  const pText = String(metaInfo.custom_ai_rules_project || '').trim();
+  const summaryEl = document.getElementById('set-rules-summary');
+  if (summaryEl) {
+    const activeParts = [];
+    if (gText) activeParts.push(t('settingsRulesTagGlobal'));
+    if (pText) activeParts.push(t('settingsRulesTagProject'));
+    summaryEl.textContent = activeParts.length
+      ? t('settingsRulesSummaryActive', { parts: activeParts.join(' + ') })
+      : t('settingsRulesSummaryNone');
+  }
+  const preview = document.getElementById('set-rules-global-preview');
+  if (preview) {
+    preview.textContent = gText || t('settingsGlobalRulesEmpty');
+  }
+  const gInput = document.getElementById('set-rules-global-input');
+  const pInput = document.getElementById('set-rules-project-input');
+  if (mode === 'all' || mode === 'global') {
+    if (gInput) gInput.value = gText;
+    const editor = document.getElementById('set-rules-global-editor');
+    if (editor) editor.style.display = 'none';
+  }
+  if (mode === 'all' || mode === 'project') {
+    if (pInput) pInput.value = pText;
+  }
+  updateCustomRulesCount('global');
+  updateCustomRulesCount('project');
+  const ro = isReadOnly();
+  const pSaveBtn = document.getElementById('set-rules-project-save-btn');
+  const exBtn = document.getElementById('set-rules-example-btn');
+  if (pInput) pInput.disabled = ro;
+  if (pSaveBtn) pSaveBtn.disabled = ro;
+  if (exBtn) exBtn.disabled = ro;
+}
+
+function toggleGlobalRulesEditor(forceOpen = null) {
+  const editor = document.getElementById('set-rules-global-editor');
+  const gInput = document.getElementById('set-rules-global-input');
+  if (!editor) return;
+  const shouldOpen = forceOpen === null ? editor.style.display === 'none' : Boolean(forceOpen);
+  editor.style.display = shouldOpen ? 'flex' : 'none';
+  if (!shouldOpen && forceOpen === false && gInput) {
+    gInput.value = String(metaInfo.custom_ai_rules_global || '');
+    updateCustomRulesCount('global');
+  }
+  if (shouldOpen && gInput) {
+    updateCustomRulesCount('global');
+    gInput.focus();
+  }
+}
+
+function fillCustomRulesExample(scope = 'project') {
+  const el = document.getElementById(scope === 'global' ? 'set-rules-global-input' : 'set-rules-project-input');
+  if (!el || el.disabled) return;
+  const tpl = t('customRulesExampleTemplate');
+  const cur = el.value.trim();
+  el.value = cur ? (cur + '\n' + tpl) : tpl;
+  updateCustomRulesCount(scope);
+  el.focus();
+}
+
+async function saveGlobalCustomRules() {
+  const gInput = document.getElementById('set-rules-global-input');
+  const text = (gInput ? gInput.value : '').trim();
+  try {
+    const res = await fetch('/api/custom-rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'global', text, mode: 'replace', clear_project: false }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast(t('opFail', { err: data.error || `HTTP ${res.status}` }), 'error');
+      return;
+    }
+    metaInfo.custom_ai_rules_global = String(data.global_rules || '');
+    metaInfo.custom_ai_rules_project = String(data.project_rules || '');
+    renderProtocolBox();
+    syncCustomRulesSettingsUi('global');
+    showToast(t('customRulesGlobalSaved'), 'success');
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+async function saveProjectCustomRules() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  const pInput = document.getElementById('set-rules-project-input');
+  const text = (pInput ? pInput.value : '').trim();
+  try {
+    let res = await fetch('/api/custom-rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'project', text }),
+    });
+    let data = await res.json();
+    if (!res.ok || data.error) {
+      showToast(t('opFail', { err: data.error || `HTTP ${res.status}` }), 'error');
+      return;
+    }
+    metaInfo.custom_ai_rules_global = String(data.global_rules || '');
+    metaInfo.custom_ai_rules_project = String(data.project_rules || '');
+    renderProtocolBox();
+    syncCustomRulesSettingsUi('project');
+
+    if (!text) {
+      showToast(t('customRulesProjectSaved'), 'success');
+      return;
+    }
+
+    const existingGlobal = String(metaInfo.custom_ai_rules_global || '').trim();
+    let syncMode = '';
+    if (!existingGlobal) {
+      if (confirm(t('customRulesSyncGlobalEmptyConfirm'))) {
+        syncMode = 'replace';
+      }
+    } else {
+      if (confirm(t('customRulesSyncGlobalAppendConfirm'))) {
+        syncMode = 'append';
+      } else if (confirm(t('customRulesSyncGlobalReplaceConfirm'))) {
+        syncMode = 'replace';
+      }
+    }
+
+    if (syncMode) {
+      res = await fetch('/api/custom-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'global', text, mode: syncMode, clear_project: true }),
+      });
+      data = await res.json();
+      if (!res.ok || data.error) {
+        showToast(t('opFail', { err: data.error || `HTTP ${res.status}` }), 'error');
+        return;
+      }
+      metaInfo.custom_ai_rules_global = String(data.global_rules || '');
+      metaInfo.custom_ai_rules_project = String(data.project_rules || '');
+      renderProtocolBox();
+      syncCustomRulesSettingsUi('all');
+      showToast(
+        syncMode === 'append' ? t('customRulesGlobalAppended') : t('customRulesGlobalSaved'),
+        'success'
+      );
+    } else {
+      showToast(t('customRulesProjectSaved'), 'success');
+    }
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
   }
 }
 
@@ -269,9 +529,261 @@ function onSettingsThemeChange(mode) {
   toggleColorMode(mode);
 }
 
+const LAST_NON_EN_LANG_KEY = 'code_desk_last_non_en_lang';
+const LANG_TRIAL_DISMISS_KEY = 'code_desk_lang_trial_dismissed';
+let __LANG_BANNER_CTX__ = null;
+
+function getLocaleDisplayName(code) {
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  const all = [...(state.builtinLocales || []), ...(state.globalLocales || [])];
+  const hit = all.find(i => i.code === code);
+  if (hit && hit.name) return hit.name;
+  if (code === 'zh') return '中文';
+  if (code === 'en') return 'English';
+  try {
+    if (typeof Intl !== 'undefined' && Intl.DisplayNames) {
+      const dn = new Intl.DisplayNames([code, 'en'], { type: 'language' });
+      const label = dn.of(code);
+      if (label) return label;
+    }
+  } catch (e) {}
+  return code;
+}
+
+function getPreferredNonEnLang() {
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  if (state.source === 'project' && state.code && state.code !== 'en') return state.code;
+  if (state.source === 'global' && state.code && state.code !== 'en') return state.code;
+  try {
+    const saved = localStorage.getItem(LAST_NON_EN_LANG_KEY);
+    if (saved && saved !== 'en') return saved;
+  } catch (e) {}
+  const globals = state.globalLocales || [];
+  if (globals.length && globals[0].code && globals[0].code !== 'en') return globals[0].code;
+  const raw = String((typeof getBrowserRawLang === 'function' ? getBrowserRawLang() : navigator.language) || '').toLowerCase();
+  const base = raw.split(/[-_]/)[0];
+  const builtins = new Set((state.builtinLocales || []).map(i => i.code));
+  if (base && base !== 'en' && builtins.has(base)) return base;
+  return 'zh';
+}
+
+function detectUnsupportedBrowserLang() {
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  if (state.source !== 'builtin') return null;
+  try {
+    if (localStorage.getItem(LANG_TRIAL_DISMISS_KEY) === '1') return null;
+  } catch (e) {}
+  const raw = String(state.browserRawLang || navigator.language || '').trim();
+  const base = raw.toLowerCase().split(/[-_]/)[0];
+  if (!base || base === 'en') return null;
+  const known = new Set([
+    ...(state.builtinLocales || []).map(i => i.code),
+    ...(state.globalLocales || []).map(i => i.code),
+  ]);
+  if (known.has(raw.toLowerCase()) || known.has(base)) return null;
+  return { code: base, name: getLocaleDisplayName(base) };
+}
+
+function hideLangBanner() {
+  const el = document.getElementById('lang-banner');
+  if (el) el.style.display = 'none';
+}
+
+function renderLangBanner() {
+  const el = document.getElementById('lang-banner');
+  if (!el) return;
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  if (state.source === 'project') {
+    __LANG_BANNER_CTX__ = { code: state.code, name: state.name || state.code };
+    const isZh = getLang() === 'zh';
+    const label = (state.name || state.code) + ' (' + state.code + ')';
+    const text = isZh
+      ? '项目语言包已生效：' + label + '（.sidecoder-lang.json）'
+      : 'Project language pack active: ' + label + ' (.sidecoder-lang.json)';
+    const btnPromote = isZh ? '设为全局并清理' : 'Set Global & Clean Up';
+    const btnPrompt = isZh ? '复制 AI 翻译指令' : 'Copy AI Translate Prompt';
+    el.innerHTML =
+      '<span>' + escapeHtml(text) + '</span>' +
+      '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+      '<button type="button" style="padding:3px 10px; font-size:12px;" onclick="promoteProjectLang()">' + escapeHtml(btnPromote) + '</button>' +
+      '<button type="button" class="secondary" style="padding:3px 8px; font-size:12px;" onclick="copyActiveLangPrompt()">' + escapeHtml(btnPrompt) + '</button>' +
+      '<button type="button" class="secondary" style="padding:2px 7px; font-size:12px;" onclick="hideLangBanner()">x</button>' +
+      '</div>';
+    el.style.display = 'flex';
+    return;
+  }
+  const detected = detectUnsupportedBrowserLang();
+  if (detected) {
+    __LANG_BANNER_CTX__ = detected;
+    el.innerHTML =
+      '<span>Detected browser language: <strong>' + escapeHtml(detected.name) + ' (' + escapeHtml(detected.code) + ')</strong>. Create your own language pack with AI as a 1-minute hands-on tutorial?</span>' +
+      '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+      '<button type="button" style="padding:3px 10px; font-size:12px;" onclick="startDetectedLangTrial()">Create ' + escapeHtml(detected.name) + ' Pack</button>' +
+      '<button type="button" class="secondary" style="padding:3px 8px; font-size:12px;" onclick="dismissLangTrialBanner()">Dismiss</button>' +
+      '</div>';
+    el.style.display = 'flex';
+    return;
+  }
+  __LANG_BANNER_CTX__ = null;
+  el.style.display = 'none';
+}
+
+function copyActiveLangPrompt() {
+  if (__LANG_BANNER_CTX__) {
+    copyLangTranslatePrompt(__LANG_BANNER_CTX__.code, __LANG_BANNER_CTX__.name);
+  }
+}
+
+function startDetectedLangTrial() {
+  if (__LANG_BANNER_CTX__) {
+    startCustomLangTrial(__LANG_BANNER_CTX__.code, __LANG_BANNER_CTX__.name);
+  }
+}
+
+function dismissLangTrialBanner() {
+  try { localStorage.setItem(LANG_TRIAL_DISMISS_KEY, '1'); } catch (e) {}
+  hideLangBanner();
+}
+
+async function copyLangTranslatePrompt(code, name) {
+  const proj = metaInfo.project || 'project';
+  const promptText = [
+    'Please translate the Side Coder language pack file .sidecoder-lang.json in project "' + proj + '" into ' + name + ' (code: ' + code + ').',
+    'Requirements:',
+    '1. Keep all JSON keys and all {placeholders} (like {project}, {count}, {err}) strictly unchanged.',
+    '2. Update "_meta.code" to the standard 2-letter ISO language code (e.g. "' + code + '") and "_meta.name" to its native name (e.g. "' + name + '").',
+    '3. Output the complete updated .sidecoder-lang.json using Side Coder FULL mode patch format and end with === END ===.',
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(promptText);
+    showToast(
+      getLang() === 'zh'
+        ? '已复制翻译指令！在右侧 AI 侧栏按 Ctrl+V 发送，应用补丁后刷新页面即可生效。'
+        : 'Translation prompt copied! Paste it to the sidebar AI, apply the patch, then refresh.',
+      'success'
+    );
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function startCustomLangTrial(presetCode = '', presetName = '') {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  if (!confirmDiscardUnsaved(t('actionCreateLang'))) return;
+  let code = String(presetCode || '').trim().toLowerCase();
+  let name = String(presetName || '').trim();
+  if (!code) {
+    const isZh = getLang() === 'zh';
+    const raw = prompt(
+      isZh
+        ? '请输入目标语言代码（如 de、ja、fr、es、ko）：'
+        : 'Enter target language code (e.g. de, ja, fr, es, ko):',
+      'de'
+    );
+    if (raw === null) return;
+    code = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!code) return;
+    name = getLocaleDisplayName(code);
+  }
+  const baseMessages = typeof getBaseLocale === 'function' ? getBaseLocale('en') : {};
+  try {
+    let res = await fetch('/api/lang/init-project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: baseMessages, code, name, overwrite: false }),
+    });
+    let data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    const targetFile = data.file || '.sidecoder-lang.json';
+    if (data.exists) {
+      const existingLabel = (data.name || data.code || 'custom') + ' (' + (data.code || 'custom') + ')';
+      const editExisting = confirm(t('langExistsEditConfirm', { file: targetFile, label: existingLabel }));
+      if (!editExisting) {
+        const doOverwrite = confirm(t('langExistsOverwriteConfirm', { file: targetFile }));
+        if (!doOverwrite) return;
+        res = await fetch('/api/lang/init-project', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages: baseMessages, code, name, overwrite: true }),
+        });
+        data = await res.json();
+        if (data.error) {
+          showToast(t('opFail', { err: data.error }), 'error');
+          return;
+        }
+        if (data.backup_dir) {
+          showToast(t('langBackupDoneToast', { backup: data.backup_dir }), 'info');
+        }
+      }
+    }
+    selectedFiles = [targetFile];
+    editingFiles.clear();
+    editDrafts.clear();
+    await refreshFiles();
+    await copyLangTranslatePrompt(data.code || code, data.name || name);
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
+async function promoteProjectLang() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  if (!confirmDiscardUnsaved(t('actionPromoteLang'))) return;
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  const label = (state.name || state.code) + ' (' + state.code + ')';
+  const isZh = getLang() === 'zh';
+  const msg = isZh
+    ? '将「' + label + '」设为所有项目的全局语言，并删除当前项目的临时文件 .sidecoder-lang.json 吗？'
+    : 'Set "' + label + '" as the global language for all projects and delete the temporary .sidecoder-lang.json from this project?';
+  if (!confirm(msg)) return;
+  try {
+    let res = await fetch('/api/lang/promote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delete_project_file: true, overwrite: false }),
+    });
+    let data = await res.json();
+    if (data.error) {
+      showToast(t('opFail', { err: data.error }), 'error');
+      return;
+    }
+    if (data.exists) {
+      const okOverwrite = confirm(t('langGlobalExistsConfirm', { code: data.code || state.code }));
+      if (!okOverwrite) return;
+      res = await fetch('/api/lang/promote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delete_project_file: true, overwrite: true }),
+      });
+      data = await res.json();
+      if (data.error) {
+        showToast(t('opFail', { err: data.error }), 'error');
+        return;
+      }
+    }
+    try {
+      localStorage.setItem('code_desk_lang', data.code);
+      if (data.code !== 'en') localStorage.setItem(LAST_NON_EN_LANG_KEY, data.code);
+    } catch (e) {}
+    location.reload();
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
+}
+
 async function onSettingsLangChange(target) {
-  const saveVal = (target === 'zh' || target === 'en' || target === 'auto') ? target : 'auto';
-  const next = setLang(saveVal);
+  const saveVal = String(target || 'auto').trim().toLowerCase() || 'auto';
+  const prevLang = getLang();
+  const state = typeof getI18nState === 'function' ? getI18nState() : {};
+  const isGlobalCustom = (state.globalLocales || []).some(i => i.code === saveVal);
+  const willReload = isGlobalCustom && !(state.source === 'global' && state.code === saveVal);
+  if (willReload && !confirmDiscardUnsaved(t('actionSwitchLang'))) {
+    syncSettingsModal(false);
+    return;
+  }
   metaInfo.lang = saveVal;
   let persisted = false;
   try {
@@ -287,16 +799,30 @@ async function onSettingsLangChange(target) {
       }
     }
   } catch (e) {}
-  applyI18n();
-  applyColorMode(document.body.classList.contains('theme-light') ? 'light' : 'dark');
-  updateProjectVersionBadge();
-  updateAutoTestBtn();
-  renderProtocolBox();
-  renderFileList();
-  renderProjectTree();
-  await renderCodeView();
-  syncSettingsModal();
-  const langLabel = next === 'zh' ? t('langNameZh') : t('langNameEn');
+  const next = setLang(saveVal);
+  if (next && next !== 'en') {
+    try { localStorage.setItem(LAST_NON_EN_LANG_KEY, next); } catch (e) {}
+  }
+  if (isGlobalCustom && next !== saveVal) {
+    try { localStorage.setItem('code_desk_lang', saveVal); } catch (e) {}
+    location.reload();
+    return;
+  }
+  if (prevLang !== next || saveVal === 'auto') {
+    applyI18n();
+    applyColorMode(document.body.classList.contains('theme-light') ? 'light' : 'dark');
+    updateProjectVersionBadge();
+    applyReadOnlyUi();
+    updateAutoTestBtn();
+    renderProtocolBox();
+    renderLangBanner();
+    renderDupTabBanner();
+    renderFileList();
+    renderProjectTree();
+    await renderCodeView();
+    syncSettingsModal();
+  }
+  const langLabel = getLocaleDisplayName(next);
   showToast(t(persisted ? 'langSwitched' : 'langSaveWarn', { lang: langLabel }), persisted ? 'success' : 'warn');
 }
 
@@ -515,6 +1041,7 @@ function setAutoTestControlsDisabled(disabled) {
 }
 
 async function saveAutoTestConfig(enabled, command) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return false; }
   if (autoTestSaving) return false;
   autoTestSaving = true;
   setAutoTestControlsDisabled(true);
@@ -637,12 +1164,45 @@ async function triggerAutoTestIfEnabled(changedFiles = []) {
   }
 }
 
+function getCustomRulesProtocolBlock() {
+  const gText = String(metaInfo.custom_ai_rules_global || '').trim();
+  const pText = String(metaInfo.custom_ai_rules_project || '').trim();
+  if (!gText && !pText) return '';
+  const lines = [t('protocolCustomRulesHeader')];
+  if (gText) {
+    lines.push(t('protocolCustomRulesGlobalSub'));
+    lines.push(gText);
+  }
+  if (pText) {
+    lines.push(t('protocolCustomRulesProjectSub'));
+    lines.push(pText);
+  }
+  return lines.join('\n');
+}
+
 function getProtocolText() {
-  return t('protocolBody', { project: metaInfo.project });
+  const proj = metaInfo.project || 'project';
+  if (isReadOnly()) {
+    return t('protocolReadonlyCore', { project: proj });
+  }
+  const parts = [
+    t('protocolBoundary', { project: proj }),
+    t('protocolCore', { project: proj }),
+    t('protocolCapabilities', { project: proj }),
+    t('protocolMarkdownTip', { project: proj }),
+  ];
+  return parts.filter(Boolean).join('\n\n');
 }
 
 function renderProtocolBox() {
-  document.getElementById('proto-body').textContent = getProtocolText();
+  const bodyEl = document.getElementById('proto-body');
+  if (bodyEl) bodyEl.textContent = getProtocolText();
+  const pinEl = document.getElementById('proto-rules-pin');
+  if (pinEl) {
+    const customBlock = getCustomRulesProtocolBlock();
+    pinEl.textContent = customBlock;
+    pinEl.style.display = customBlock ? 'block' : 'none';
+  }
 }
 
 function setProtocolCollapsed(collapsed) {
@@ -661,7 +1221,15 @@ function setProtocolCollapsed(collapsed) {
   btn.title = label;
   btn.setAttribute('aria-label', label);
   if (sub) {
-    sub.textContent = isCollapsed ? t('protoSubCollapsed') : t('protoSub');
+    if (isReadOnly()) {
+      sub.textContent = isCollapsed
+        ? t('protoSubReadonlyCollapsed', { project: metaInfo.project || 'project' })
+        : t('protoSubReadonly');
+    } else {
+      sub.textContent = isCollapsed
+        ? t('protoSubCollapsed', { project: metaInfo.project || 'project' })
+        : t('protoSub');
+    }
   }
 }
 
@@ -752,6 +1320,7 @@ async function refreshFiles() {
 }
 
 async function createEntry(type, baseDir = '') {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const label = type === 'dir' ? t('labelDir') : t('labelBlankFile');
   const hint = baseDir ? t('createPromptIn', { dir: baseDir, label }) : t('createPromptRoot', { label });
   const input = prompt(hint, '');
@@ -779,6 +1348,7 @@ async function createEntry(type, baseDir = '') {
 }
 
 async function renameEntry(oldPath, isDir) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const label = isDir ? t('labelDir') : t('labelFile');
   const input = prompt(t('renamePrompt', { label }), oldPath);
   if (input === null) return;
@@ -808,6 +1378,7 @@ async function renameEntry(oldPath, isDir) {
 }
 
 async function deleteEntry(targetPath, isDir) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const label = isDir ? t('labelDirAll') : t('labelFile');
   if (!confirm(t('deleteConfirm', { label, path: targetPath }))) {
     return;
@@ -947,7 +1518,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     div.appendChild(arrow);
     div.appendChild(icon);
     div.appendChild(nameSpan);
-    div.appendChild(actions);
+    if (!isReadOnly()) div.appendChild(actions);
 
     div.onclick = () => {
       if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
@@ -1001,7 +1572,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     div.appendChild(cb);
     div.appendChild(icon);
     div.appendChild(nameSpan);
-    div.appendChild(actions);
+    if (!isReadOnly()) div.appendChild(actions);
 
     div.onclick = () => toggleFile(item.path);
     container.appendChild(div);
@@ -1165,7 +1736,7 @@ async function renderCodeView() {
       : '';
     const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
     const isBinaryImage = isBinaryImageFile(f);
-    const isEditing = !data.error && !isBinaryImage && editingFiles.has(f);
+    const isEditing = !isReadOnly() && !data.error && !isBinaryImage && editingFiles.has(f);
     if (isEditing) {
       const draftObj = editDrafts.get(f);
       const draftVal = draftObj ? draftObj.content : content;
@@ -1187,8 +1758,10 @@ async function renderCodeView() {
       `);
     } else {
       const editBtnHtml = (data.error || isBinaryImage)
-        ? `<div class="code-header-actions">${closeBtnHtml}</div>`
-        : `<div class="code-header-actions">${readBtnHtml}<button class="secondary btn-edit-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnEdit'))}</button>${closeBtnHtml}</div>`;
+        ? '<div class="code-header-actions">' + closeBtnHtml + '</div>'
+        : (isReadOnly()
+          ? '<div class="code-header-actions">' + readBtnHtml + closeBtnHtml + '</div>'
+          : '<div class="code-header-actions">' + readBtnHtml + '<button class="secondary btn-edit-inline" data-file="' + escapeHtml(f) + '">' + escapeHtml(t('btnEdit')) + '</button>' + closeBtnHtml + '</div>');
       if (isReading && isMarkdownFile(f) && !data.error) {
         const mountIdx = viewerMounts.length;
         viewerMounts.push({
@@ -1438,6 +2011,7 @@ function bindInlineEditEvents(view) {
 }
 
 async function saveInlineEdit(filePath) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   if (isBinaryImageFile(filePath)) {
     showToast(t('saveFail', { err: 'Binary image files cannot be edited as text.' }), 'error');
     return;
@@ -1465,6 +2039,7 @@ async function saveInlineEdit(filePath) {
 }
 
 async function undoLastChange(force = false) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   if (!force && !confirm(t('undoConfirm'))) return;
   const res = await fetch('/api/undo', {
     method: 'POST',
@@ -1487,6 +2062,7 @@ async function undoLastChange(force = false) {
 }
 
 function openPasteModal() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const ta = document.getElementById('paste-text');
   ta.value = '';
   document.getElementById('paste-modal').classList.add('open');
@@ -1519,6 +2095,7 @@ async function submitPaste() {
 }
 
 async function previewPatchText(rawText) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   showLoading(t('loadingPreview'));
   let data;
   try {
@@ -1561,14 +2138,12 @@ async function previewPatchText(rawText) {
     html += `<div class="err-box">${escapeHtml(data.project_warning)}</div>`;
   }
   if (missingEndMarker) {
-    html += `
-      <div class="warn-box" style="display:flex; flex-direction:column; gap:8px;">
-        <span>${escapeHtml(t('patchIncompleteWarn'))}</span>
-        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12px;">
-          <input type="checkbox" id="diff-force-incomplete-cb" onchange="updateApplyBtnState()">
-          <span>${escapeHtml(t('patchIncompleteOverride'))}</span>
-        </label>
-      </div>`;
+    window.__LAST_PATCH_FIX_PROMPT__ = t('patchIncompleteFixPrompt');
+    html +=
+      '<div class="err-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
+        '<span>' + escapeHtml(t('patchIncompleteWarn')) + '</span>' +
+        '<button class="secondary" style="white-space:nowrap;" onclick="copyPatchFixPrompt()">' + escapeHtml(t('btnCopyFixPrompt')) + '</button>' +
+      '</div>';
   }
 
   for (const item of data.items) {
@@ -1622,6 +2197,35 @@ async function previewPatchText(rawText) {
     `;
   }
 
+  const unselectedExisting = [];
+  const selectedSet = new Set(selectedFiles.map(normalizePatchFilePath));
+  const allFilesSet = new Set(allFiles.map(normalizePatchFilePath));
+  for (const item of data.items) {
+    const norm = normalizePatchFilePath(item.file);
+    if (!norm || item.is_new_file) continue;
+    if (allFilesSet.has(norm) && !selectedSet.has(norm) && !unselectedExisting.includes(norm)) {
+      unselectedExisting.push(norm);
+    }
+  }
+  window.__DIFF_UNSELECTED_FILES__ = unselectedExisting;
+  if (unselectedExisting.length > 0) {
+    const filePillsHtml = unselectedExisting.map(f =>
+      '<span style="display:inline-flex; align-items:center; padding:2px 8px; border-radius:4px; background:rgba(0,0,0,0.35); border:1px solid rgba(227,179,65,0.65); color:#fff3c4; font-family:Consolas,monospace; font-size:12px; font-weight:600; word-break:break-all;">' + escapeHtml(f) + '</span>'
+    ).join('');
+    html =
+      '<div id="diff-unselected-warn-box" class="warn-box" style="display:flex; flex-direction:column; gap:8px;">' +
+        '<span>' + escapeHtml(t('patchUnselectedWarn', { count: unselectedExisting.length })) + '</span>' +
+        '<div style="display:flex; flex-wrap:wrap; gap:6px;">' + filePillsHtml + '</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+          '<label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-size:12px;">' +
+            '<input type="checkbox" id="diff-force-unselected-cb" onchange="updateApplyBtnState()">' +
+            '<span>' + escapeHtml(t('patchUnselectedOverride')) + '</span>' +
+          '</label>' +
+          '<button type="button" id="diff-select-unselected-btn" class="secondary" style="white-space:nowrap;" disabled onclick="selectUnselectedPatchFiles()">' + escapeHtml(t('patchUnselectedSelectBtn')) + '</button>' +
+        '</div>' +
+      '</div>' + html;
+  }
+
   const allNoChange = !hasError && !hasSyntaxError && data.items.length > 0 && !hasActualChange;
   if (hasError || hasSyntaxError) {
     window.__LAST_PATCH_FIX_PROMPT__ = t(hasError ? 'patchMatchFixPrompt' : 'patchSyntaxFixPrompt', { list: failedLines.join('\n') });
@@ -1636,18 +2240,68 @@ async function previewPatchText(rawText) {
   }
   body.innerHTML = html;
   updateAutoTestBtn();
-  window.__DIFF_APPLY_BLOCKED__ = projectMismatch || hasError || hasSyntaxError || allNoChange || pendingChanges.length === 0;
-  window.__DIFF_MISSING_END__ = missingEndMarker;
+  window.__DIFF_APPLY_BLOCKED__ = projectMismatch || missingEndMarker || hasError || hasSyntaxError || allNoChange || pendingChanges.length === 0;
+  window.__DIFF_HAS_UNSELECTED__ = unselectedExisting.length > 0;
   updateApplyBtnState();
   document.getElementById('diff-modal').classList.add('open');
+}
+
+function normalizePatchFilePath(p) {
+  return String(p || '').trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+}
+
+function extractUnselectedExistingFromRaw(rawText) {
+  const text = String(rawText || '').replace(/\r\n/g, '\n');
+  const re = /^(?:===+\s*)?FILE:\s*(.+?)(?:\s*===+)?\s*$/gm;
+  const allSet = new Set(allFiles.map(normalizePatchFilePath));
+  const selSet = new Set(selectedFiles.map(normalizePatchFilePath));
+  const out = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const norm = normalizePatchFilePath(m[1]);
+    if (norm && allSet.has(norm) && !selSet.has(norm) && !out.includes(norm)) {
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+async function selectUnselectedPatchFiles() {
+  const forceUnselCb = document.getElementById('diff-force-unselected-cb');
+  if (!forceUnselCb || !forceUnselCb.checked) return;
+  const targets = Array.isArray(window.__DIFF_UNSELECTED_FILES__) ? window.__DIFF_UNSELECTED_FILES__ : [];
+  if (!targets.length) return;
+  let added = 0;
+  for (const f of targets) {
+    if (!selectedFiles.includes(f)) {
+      selectedFiles.push(f);
+      added += 1;
+    }
+    const segs = f.split('/');
+    for (let i = 1; i < segs.length; i++) {
+      collapsedDirs.delete(segs.slice(0, i).join('/'));
+    }
+  }
+  window.__DIFF_UNSELECTED_FILES__ = [];
+  window.__DIFF_HAS_UNSELECTED__ = false;
+  const warnBox = document.getElementById('diff-unselected-warn-box');
+  if (warnBox) warnBox.remove();
+  setProtocolCollapsed(true);
+  renderFileList();
+  await renderCodeView();
+  updateApplyBtnState();
+  showToast(t('patchUnselectedSelectedToast', { count: added || targets.length }), 'success');
 }
 
 function updateApplyBtnState() {
   const btn = document.getElementById('apply-btn');
   if (!btn) return;
-  const forceCb = document.getElementById('diff-force-incomplete-cb');
-  const blockedByEnd = Boolean(window.__DIFF_MISSING_END__) && !(forceCb && forceCb.checked);
-  btn.disabled = Boolean(window.__DIFF_APPLY_BLOCKED__) || blockedByEnd;
+  const forceUnselCb = document.getElementById('diff-force-unselected-cb');
+  const unselConfirmed = Boolean(forceUnselCb && forceUnselCb.checked);
+  const selectBtn = document.getElementById('diff-select-unselected-btn');
+  if (selectBtn) selectBtn.disabled = !unselConfirmed;
+  const blockedByUnselected = Boolean(window.__DIFF_HAS_UNSELECTED__) && !unselConfirmed;
+  btn.disabled = Boolean(window.__DIFF_APPLY_BLOCKED__) || blockedByUnselected;
 }
 
 async function copyPatchFixPrompt() {
@@ -1949,6 +2603,7 @@ function clearMessages() {
 }
 
 async function openGitModal() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const modal = document.getElementById('git-modal');
   const metaEl = document.getElementById('git-meta');
   const boxEl = document.getElementById('git-status-box');
@@ -2511,6 +3166,7 @@ async function copyRunOutput() {
 }
 
 async function executeProjectRun(cmd) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   lastRunCommand = cmd;
   lastRunAction = { type: 'run', value: cmd };
   showRunCard({
@@ -2791,6 +3447,7 @@ async function refreshDevStatus(syncInputs = false) {
 }
 
 async function openDevModal() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   document.getElementById('dev-modal').classList.add('open');
   await refreshDevStatus(true);
   stopDevLogPolling();
@@ -2964,6 +3621,7 @@ async function triggerAutoRestartIfEnabled() {
 }
 
 async function exportProjectZip() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   showLoading(t('loadingExport'));
   try {
     const res = await fetch('/api/export', {
@@ -3068,9 +3726,14 @@ async function runCmdPalette(raw) {
   const parts = text.split(/\s+/);
   const cmd = parts[0].toLowerCase();
   const arg = parts.slice(1).join(' ').trim();
+  if (isReadOnly() && (cmd === '/trash' || cmd === 'trash' || cmd === '/autotest' || cmd === '/undo' || cmd === '/git' || cmd === '/run' || cmd === '/dev' || cmd === '/export')) {
+    closeModal('cmd-modal');
+    showToast(t('readonlyBlockedToast'), 'warn');
+    return;
+  }
 
   if (cmd === '/lang' || cmd === 'lang') {
-    const target = arg ? arg.toLowerCase() : (getLang() === 'zh' ? 'en' : 'zh');
+    const target = arg ? arg.toLowerCase() : (getLang() === 'en' ? getPreferredNonEnLang() : 'en');
     closeModal('cmd-modal');
     await onSettingsLangChange(target);
     return;
@@ -3445,6 +4108,10 @@ function showClipFloat(data) {
   const msg = isSelect
     ? t('clipDetectedSelect', { count: data.count || 1 })
     : t('clipDetectedPatch', { count: data.count || 1 });
+  const unselectedList = isSelect ? [] : extractUnselectedExistingFromRaw(data.text || '');
+  const unselHtml = unselectedList.length
+    ? '<span style="color:#e3b341; font-weight:600;">' + escapeHtml(t('clipDetectedPatchUnselected', { count: unselectedList.length })) + '</span>'
+    : '';
   const btnText = isSelect ? t('clipActionSelect') : t('clipActionPreview');
 
   el.innerHTML = '';
@@ -3453,7 +4120,7 @@ function showClipFloat(data) {
   textSpan.style.display = 'inline-flex';
   textSpan.style.alignItems = 'center';
   textSpan.style.gap = '6px';
-  textSpan.innerHTML = `${TREE_ICONS.clipboard}<span>${escapeHtml(msg)}</span>`;
+  textSpan.innerHTML = TREE_ICONS.clipboard + '<span>' + escapeHtml(msg) + unselHtml + '</span>';
 
   const actBtn = document.createElement('button');
   actBtn.className = 'clip-float-act';
@@ -3521,13 +4188,77 @@ function startClipboardWatcher() {
   setInterval(pollClipboardOnce, 900);
 }
 
+const DUP_TAB_ID = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+const dupPeerTabs = new Set();
+let dupTabDismissed = false;
+let dupTabChannel = null;
+
+function renderDupTabBanner() {
+  const el = document.getElementById('dup-tab-banner');
+  const textEl = document.getElementById('dup-tab-text');
+  if (!el || !textEl) return;
+  if (dupPeerTabs.size > 0 && !dupTabDismissed) {
+    textEl.textContent = t('dupTabWarn', { count: dupPeerTabs.size + 1 });
+    el.style.display = 'flex';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+function dismissDupTabBanner() {
+  dupTabDismissed = true;
+  renderDupTabBanner();
+}
+
+function initDuplicateTabGuard() {
+  if (typeof BroadcastChannel === 'undefined' || dupTabChannel) return;
+  try {
+    dupTabChannel = new BroadcastChannel('side_coder_tabs::' + location.origin);
+    dupTabChannel.onmessage = (ev) => {
+      const msg = ev && ev.data;
+      if (!msg || !msg.id || msg.id === DUP_TAB_ID) return;
+      if (msg.type === 'hello') {
+        dupPeerTabs.add(msg.id);
+        dupTabDismissed = false;
+        dupTabChannel.postMessage({ type: 'ack', id: DUP_TAB_ID });
+        renderDupTabBanner();
+      } else if (msg.type === 'ack') {
+        dupPeerTabs.add(msg.id);
+        renderDupTabBanner();
+      } else if (msg.type === 'bye') {
+        dupPeerTabs.delete(msg.id);
+        if (dupPeerTabs.size === 0) dupTabDismissed = false;
+        renderDupTabBanner();
+      }
+    };
+    dupTabChannel.postMessage({ type: 'hello', id: DUP_TAB_ID });
+    const sendBye = () => {
+      try { dupTabChannel && dupTabChannel.postMessage({ type: 'bye', id: DUP_TAB_ID }); } catch (e) {}
+    };
+    window.addEventListener('pagehide', sendBye);
+    window.addEventListener('beforeunload', sendBye);
+  } catch (e) {}
+}
+
+let lastFocusFileRefreshAt = 0;
+function refreshSelectedFilesOnFocus() {
+  if (!selectedFiles.length || editingFiles.size > 0 || editDrafts.size > 0) return;
+  if (document.querySelector('.modal-mask.open')) return;
+  const now = Date.now();
+  if (now - lastFocusFileRefreshAt < 1500) return;
+  lastFocusFileRefreshAt = now;
+  renderCodeView();
+}
+
 window.addEventListener('focus', () => {
   syncProjectThemeFromMeta();
+  refreshSelectedFilesOnFocus();
   pollClipboardOnce();
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     syncProjectThemeFromMeta();
+    refreshSelectedFilesOnFocus();
     pollClipboardOnce();
   }
 });

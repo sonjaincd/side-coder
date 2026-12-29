@@ -64,6 +64,16 @@
       font-weight: 500;
       flex-shrink: 0;
     }
+    .readonly-badge {
+      font-size: 11px;
+      color: #e3b341;
+      background: rgba(210, 153, 34, 0.18);
+      border: 1px solid rgba(210, 153, 34, 0.55);
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
     .brand-logo {
       width: 26px;
       height: 26px;
@@ -540,7 +550,7 @@
       <button onclick="openAddModal()" id="btn-add">+ 添加项目</button>
       <button class="secondary" onclick="refreshProjects()" id="btn-refresh">刷新</button>
       <button class="secondary" onclick="stopAllProjects()" id="btn-stop-all">全部停止</button>
-      <button class="secondary" onclick="toggleLang()" id="btn-lang">EN</button>
+      <button class="secondary" onclick="openLangModal()" id="btn-lang">EN</button>
       <button class="danger" onclick="shutdownHub()" id="btn-stop-hub" title="停止总控台"><svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>
     </div>
   </div>
@@ -593,8 +603,12 @@
           <label id="lbl-desc">项目描述（可选）</label>
           <input type="text" id="input-desc" maxlength="80" placeholder="一句话说明项目用途（最多 80 字）" />
         </div>
+        <label class="check-row">
+          <input type="checkbox" id="cb-readonly" onchange="syncReadonlyCreateState()" />
+          <span id="lbl-readonly">只读模式（仅查阅，禁止修改文件）</span>
+        </label>
         <div id="add-only-fields" style="display:flex; flex-direction:column; gap:10px;">
-          <label class="check-row">
+          <label class="check-row" id="row-create">
             <input type="checkbox" id="cb-create" />
             <span id="lbl-create">目录不存在时自动创建</span>
           </label>
@@ -607,6 +621,32 @@
       <div class="modal-foot">
         <button class="secondary" onclick="closeAddModal()" id="btn-cancel">取消</button>
         <button onclick="submitAddProject()" id="btn-submit">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="lang-modal" onclick="if (event.target === this) closeLangModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="lang-modal-title">语言与语言包</span>
+        <button class="secondary" onclick="closeLangModal()" id="btn-lang-modal-close">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label id="lbl-hub-lang-select">全局界面语言</label>
+          <select id="hub-lang-select" onchange="selectHubLang(this.value)" style="background:#1e1e1e; border:1px solid #3c3c3c; border-radius:4px; padding:8px 10px; color:#fff; font-size:13px; outline:none;"></select>
+        </div>
+        <div class="field">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <label id="lbl-custom-locales">已安装的全局语言包</label>
+            <button type="button" class="secondary" id="btn-import-locale" style="padding:4px 10px; font-size:12px;" onclick="document.getElementById('locale-file-input').click()">导入 .json</button>
+            <input type="file" id="locale-file-input" accept=".json,application/json" style="display:none;" onchange="importGlobalLangFile(this)" />
+          </div>
+          <div id="custom-locales-list" style="display:flex; flex-direction:column; gap:6px; margin-top:4px;"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="secondary" onclick="closeLangModal()" id="btn-lang-modal-done">关闭</button>
       </div>
     </div>
   </div>
@@ -710,6 +750,8 @@
         lblRoot: '项目根目录路径',
         lblVersion: '项目版本',
         lblDesc: '项目描述（可选）',
+        lblReadonly: '只读模式（仅查阅，禁止修改文件）',
+        readonlyBadge: '只读',
         lblCreate: '目录不存在时自动创建',
         lblStart: '添加后立即启动并打开',
         phName: '例如：my-app',
@@ -731,6 +773,19 @@
         hubStoppedTitle: 'Side Coder Hub 已停止',
         hubStoppedDesc: '后台服务已终止，可以安全关闭此标签页；如需继续使用请重新启动 Hub。',
         hubReconnectBtn: '重新连接',
+        langModalTitle: '语言与全局语言包',
+        langActiveLabel: '全局界面语言（同步至所有工作台）',
+        langAutoOpt: '跟随浏览器 (auto)',
+        langCustomListTitle: '已安装的全局语言包 (custom_locales/)',
+        langNoCustom: '暂无自定义全局语言包，可点击右上角「导入 .json」导入，或在任意项目工作台创建后设为全局。',
+        langImportBtn: '导入 .json',
+        langDeleteBtn: '删除',
+        langSavedMsg: (label) => '已切换全局语言：' + label,
+        langImportedMsg: (label) => '已导入语言包：' + label,
+        langDeletedMsg: (code) => '已删除语言包：' + code,
+        langConfirmDelete: (label) => '确定删除全局语言包「' + label + '」吗？',
+        langConfirmOverwrite: (label) => '全局语言包「' + label + '」已存在，是否先自动备份旧版本再覆盖导入？',
+        langInvalidJson: '无效的 JSON 语言包文件',
       },
       en: {
         addBtn: 'Add Project',
@@ -786,6 +841,8 @@
         lblRoot: 'Project Root Directory',
         lblVersion: 'Project Version',
         lblDesc: 'Description (optional)',
+        lblReadonly: 'Read-only mode (browse only, block file edits)',
+        readonlyBadge: 'Read-only',
         lblCreate: 'Create directory if it does not exist',
         lblStart: 'Start & open immediately after adding',
         phName: 'e.g. my-app',
@@ -807,6 +864,19 @@
         hubStoppedTitle: 'Side Coder Hub Stopped',
         hubStoppedDesc: 'The Hub service has stopped. You can close this tab, or restart Hub and reconnect.',
         hubReconnectBtn: 'Reconnect',
+        langModalTitle: 'Language & Global Packs',
+        langActiveLabel: 'Global Interface Language (synced to all workbenches)',
+        langAutoOpt: 'Follow Browser (auto)',
+        langCustomListTitle: 'Installed Global Packs (custom_locales/)',
+        langNoCustom: 'No custom global language packs yet. Click "Import .json" or create one in any workbench.',
+        langImportBtn: 'Import .json',
+        langDeleteBtn: 'Delete',
+        langSavedMsg: (label) => 'Global language set to: ' + label,
+        langImportedMsg: (label) => 'Imported language pack: ' + label,
+        langDeletedMsg: (code) => 'Deleted language pack: ' + code,
+        langConfirmDelete: (label) => 'Delete global language pack "' + label + '"?',
+        langConfirmOverwrite: (label) => 'Global language pack "' + label + '" already exists. Back up the existing pack and overwrite it?',
+        langInvalidJson: 'Invalid JSON language pack file',
       }
     };
 
@@ -814,6 +884,14 @@
       const raw = (navigator.language || (navigator.languages && navigator.languages[0]) || 'en').toLowerCase();
       return raw.startsWith('zh') ? 'zh' : 'en';
     }
+    const I18N_BOOT = (window.__CODE_DESK_I18N_BOOT__ && typeof window.__CODE_DESK_I18N_BOOT__ === 'object')
+      ? window.__CODE_DESK_I18N_BOOT__
+      : {};
+    let builtinLocales = Array.isArray(I18N_BOOT.builtin_locales) && I18N_BOOT.builtin_locales.length
+      ? I18N_BOOT.builtin_locales
+      : [{ code: 'en', name: 'English' }, { code: 'zh', name: '中文' }];
+    let globalLocales = Array.isArray(I18N_BOOT.global_locales) ? I18N_BOOT.global_locales : [];
+    let savedHubLang = String(I18N_BOOT.saved_lang || 'auto').trim().toLowerCase() || 'auto';
     let lang = (() => {
       const saved = localStorage.getItem('sidecoder_lang');
       return (saved === 'zh' || saved === 'en') ? saved : detectBrowserLang();
@@ -851,8 +929,8 @@
       document.getElementById('btn-refresh').innerHTML = ICONS.refresh + '<span>' + escapeHtml(t('refreshBtn')) + '</span>';
       document.getElementById('btn-stop-all').innerHTML = ICONS.stop + '<span>' + escapeHtml(t('stopAllBtn')) + '</span>';
       const langBtn = document.getElementById('btn-lang');
-      langBtn.innerHTML = ICONS.globe + '<span>' + escapeHtml(t('langSwitch')) + '</span>';
-      langBtn.title = t('langTitle');
+      langBtn.innerHTML = ICONS.globe + '<span>' + escapeHtml(getActiveLangBtnLabel()) + '</span>';
+      langBtn.title = t('langModalTitle');
       document.getElementById('modal-title').textContent = editingProject ? t('editModalTitle') : t('modalTitle');
       document.getElementById('btn-browse').innerHTML = ICONS.folder + '<span>' + escapeHtml(t('browseBtn')) + '</span>';
       document.getElementById('btn-modal-close').textContent = t('close');
@@ -862,6 +940,7 @@
       document.getElementById('lbl-root').textContent = t('lblRoot');
       document.getElementById('lbl-version').textContent = t('lblVersion');
       document.getElementById('lbl-desc').textContent = t('lblDesc');
+      document.getElementById('lbl-readonly').textContent = t('lblReadonly');
       document.getElementById('lbl-create').textContent = t('lblCreate');
       document.getElementById('lbl-start').textContent = t('lblStart');
       document.getElementById('input-name').placeholder = t('phName');
@@ -1033,17 +1112,179 @@
       }
     });
 
-    async function toggleLang() {
-      lang = lang === 'zh' ? 'en' : 'zh';
-      localStorage.setItem('sidecoder_lang', lang);
-      applyText();
+    function getActiveLangBtnLabel() {
+      if (savedHubLang && savedHubLang !== 'auto') {
+        const hit = [...builtinLocales, ...globalLocales].find(i => i.code === savedHubLang);
+        if (hit && hit.name) return hit.name;
+        return savedHubLang.toUpperCase();
+      }
+      return t('langSwitch');
+    }
+
+    function syncHubUiLangFromSaved(code) {
+      savedHubLang = String(code || 'auto').trim().toLowerCase() || 'auto';
+      if (savedHubLang === 'zh' || savedHubLang === 'en') {
+        lang = savedHubLang;
+        localStorage.setItem('sidecoder_lang', lang);
+      } else if (savedHubLang === 'auto') {
+        localStorage.removeItem('sidecoder_lang');
+        lang = detectBrowserLang();
+      } else {
+        lang = 'en';
+      }
+    }
+
+    async function refreshGlobalLocales() {
       try {
-        await fetch('/api/hub/settings', {
+        const res = await fetch('/api/hub/locales');
+        const data = await res.json();
+        if (Array.isArray(data.locales)) {
+          globalLocales = data.locales;
+        }
+      } catch (e) {}
+    }
+
+    async function openLangModal() {
+      await refreshGlobalLocales();
+      renderLangModal();
+      document.getElementById('lang-modal').classList.add('open');
+    }
+
+    function closeLangModal() {
+      document.getElementById('lang-modal').classList.remove('open');
+    }
+
+    function renderLangModal() {
+      document.getElementById('lang-modal-title').textContent = t('langModalTitle');
+      document.getElementById('btn-lang-modal-close').textContent = t('close');
+      document.getElementById('btn-lang-modal-done').textContent = t('close');
+      document.getElementById('lbl-hub-lang-select').textContent = t('langActiveLabel');
+      document.getElementById('lbl-custom-locales').textContent = t('langCustomListTitle');
+      document.getElementById('btn-import-locale').textContent = t('langImportBtn');
+
+      const sel = document.getElementById('hub-lang-select');
+      const opts = ['<option value="auto">' + escapeHtml(t('langAutoOpt')) + '</option>'];
+      builtinLocales.forEach(item => {
+        opts.push('<option value="' + escapeHtml(item.code) + '">' + escapeHtml(item.name) + ' (' + escapeHtml(item.code) + ')</option>');
+      });
+      globalLocales.forEach(item => {
+        opts.push('<option value="' + escapeHtml(item.code) + '">' + escapeHtml(item.name) + ' (' + escapeHtml(item.code) + ') *</option>');
+      });
+      sel.innerHTML = opts.join('');
+      const valid = new Set(['auto', ...builtinLocales.map(i => i.code), ...globalLocales.map(i => i.code)]);
+      sel.value = valid.has(savedHubLang) ? savedHubLang : 'auto';
+
+      const listEl = document.getElementById('custom-locales-list');
+      if (!globalLocales.length) {
+        listEl.innerHTML = '<div class="field-hint" style="padding:10px; background:#1e1e1e; border:1px dashed #3c3c3c; border-radius:4px;">' + escapeHtml(t('langNoCustom')) + '</div>';
+        return;
+      }
+      listEl.innerHTML = globalLocales.map(item => {
+        const label = (item.name || item.code) + ' (' + item.code + ')';
+        return (
+          '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; background:#1e1e1e; border:1px solid #333; border-radius:4px;">' +
+            '<span style="font-size:13px; color:#e0e0e0;">' + escapeHtml(label) + '</span>' +
+            '<button type="button" class="danger" style="padding:3px 9px; font-size:12px;" onclick="deleteGlobalLang(\'' + escapeHtml(item.code) + '\')">' + escapeHtml(t('langDeleteBtn')) + '</button>' +
+          '</div>'
+        );
+      }).join('');
+    }
+
+    async function selectHubLang(target) {
+      const code = String(target || 'auto').trim().toLowerCase() || 'auto';
+      try {
+        const res = await fetch('/api/hub/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lang }),
+          body: JSON.stringify({ lang: code }),
         });
-      } catch (e) {}
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+          return;
+        }
+        syncHubUiLangFromSaved(data.lang || code);
+        applyText();
+        renderLangModal();
+        showToast(t('langSavedMsg', getActiveLangBtnLabel()), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    }
+
+    async function importGlobalLangFile(input) {
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch (err) {
+          showToast(t('langInvalidJson'), 'error');
+          return;
+        }
+        const fallbackCode = file.name.replace(/\.json$/i, '').replace(/^\.sidecoder-lang$/i, '');
+        const codeParam = (parsed._meta && parsed._meta.code) ? '' : fallbackCode;
+        let res = await fetch('/api/hub/locales/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: parsed, code: codeParam, overwrite: false }),
+        });
+        let data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+          return;
+        }
+        if (data.exists) {
+          const existLabel = (data.name || data.code) + ' (' + data.code + ')';
+          if (!confirm(t('langConfirmOverwrite', existLabel))) return;
+          res = await fetch('/api/hub/locales/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: parsed, code: codeParam, overwrite: true }),
+          });
+          data = await res.json();
+          if (data.error) {
+            showToast(data.error, 'error');
+            return;
+          }
+        }
+        await refreshGlobalLocales();
+        renderLangModal();
+        showToast(t('langImportedMsg', (data.name || data.code) + ' (' + data.code + ')'), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      } finally {
+        input.value = '';
+      }
+    }
+
+    async function deleteGlobalLang(code) {
+      const hit = globalLocales.find(i => i.code === code);
+      const label = hit ? ((hit.name || hit.code) + ' (' + hit.code + ')') : code;
+      if (!confirm(t('langConfirmDelete', label))) return;
+      try {
+        const res = await fetch('/api/hub/locales/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const data = await res.json();
+        if (data.error) {
+          showToast(data.error, 'error');
+          return;
+        }
+        if (savedHubLang === code) {
+          syncHubUiLangFromSaved('auto');
+        }
+        await refreshGlobalLocales();
+        applyText();
+        renderLangModal();
+        showToast(t('langDeletedMsg', code), 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
     }
 
     function renderApps() {
@@ -1157,6 +1398,7 @@
                 '<span class="dot ' + dotCls + '"></span>' +
                 '<span class="name" title="' + safeName + '">' + safeName + '</span>' +
                 '<span class="proj-ver-badge">v' + escapeHtml(p.version || '0.1.0') + '</span>' +
+                (p.readonly ? '<span class="readonly-badge">' + escapeHtml(t('readonlyBadge')) + '</span>' : '') +
               '</div>' +
               '<div class="card-top-right">' +
                 themeDotHtml +
@@ -1414,11 +1656,27 @@
         hintNameEl.style.display = '';
         hintNameEl.classList.remove('error');
       }
+      document.getElementById('cb-readonly').checked = false;
       document.getElementById('add-only-fields').style.display = 'flex';
       document.getElementById('cb-create').checked = false;
       document.getElementById('cb-start').checked = true;
+      syncReadonlyCreateState();
       document.getElementById('add-modal').classList.add('open');
       setTimeout(() => nameEl.focus(), 50);
+    }
+
+    function syncReadonlyCreateState() {
+      const ro = Boolean(document.getElementById('cb-readonly')?.checked);
+      const cbCreate = document.getElementById('cb-create');
+      const rowCreate = document.getElementById('row-create');
+      if (cbCreate) {
+        if (ro) cbCreate.checked = false;
+        cbCreate.disabled = ro;
+      }
+      if (rowCreate) {
+        rowCreate.style.opacity = ro ? '0.45' : '';
+        rowCreate.style.cursor = ro ? 'not-allowed' : '';
+      }
     }
 
     function openEditModal(name) {
@@ -1441,6 +1699,7 @@
       browseBtn.style.display = 'none';
       const hintNameEl = document.getElementById('hint-name');
       if (hintNameEl) hintNameEl.style.display = 'none';
+      document.getElementById('cb-readonly').checked = Boolean(proj.readonly);
       document.getElementById('add-only-fields').style.display = 'none';
       document.getElementById('add-modal').classList.add('open');
       setTimeout(() => { descEl.focus(); descEl.select(); }, 50);
@@ -1454,6 +1713,7 @@
     async function submitAddProject() {
       const description = document.getElementById('input-desc').value.trim().slice(0, 80);
       const version = document.getElementById('input-version').value.trim().replace(/^[vV]+/, '').slice(0, 32) || '0.1.0';
+      const readonly = Boolean(document.getElementById('cb-readonly')?.checked);
       const btn = document.getElementById('btn-submit');
       btn.disabled = true;
       try {
@@ -1462,7 +1722,7 @@
           const res = await fetch('/api/hub/projects/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: targetName, description, version }),
+            body: JSON.stringify({ name: targetName, description, version, readonly }),
           });
           const data = await res.json();
           if (data.error) {
@@ -1481,12 +1741,12 @@
           showToast(t('invalidAlias'), 'error');
           return;
         }
-        const create = document.getElementById('cb-create').checked;
+        const create = readonly ? false : document.getElementById('cb-create').checked;
         const start = document.getElementById('cb-start').checked;
         const res = await fetch('/api/hub/projects/add', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, root, description, version, create, start }),
+          body: JSON.stringify({ name, root, description, version, readonly, create, start }),
         });
         const data = await res.json();
         if (data.error) {
@@ -1547,13 +1807,8 @@
           defaultTab = meta.default_tab;
           activeTab = defaultTab;
         }
-        if (meta.lang === 'zh' || meta.lang === 'en') {
-          lang = meta.lang;
-          localStorage.setItem('sidecoder_lang', lang);
-          applyText();
-        } else if (meta.lang === 'auto') {
-          localStorage.removeItem('sidecoder_lang');
-          lang = detectBrowserLang();
+        if (typeof meta.lang === 'string' && meta.lang.trim()) {
+          syncHubUiLangFromSaved(meta.lang);
           applyText();
         }
       } catch (e) {}

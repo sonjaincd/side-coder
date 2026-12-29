@@ -42,6 +42,7 @@ IGNORE_DIRS = {
 }
 IGNORE_FILES = {".code_desk.json", "projects.json", "hub_settings.json"}
 CONFIG_FILENAME = ".code_desk.json"
+PROJECT_LANG_FILENAME = ".sidecoder-lang.json"
 TRASH_DIR_NAME = ".code_desk_trash"
 IGNORE_DIRS.add(TRASH_DIR_NAME)
 MAX_BACKUPS = 30
@@ -60,6 +61,8 @@ DANGEROUS_CMD_PATTERNS = [
 APP_DIR: Path = Path(__file__).resolve().parent
 REGISTRY_PATH: Path = APP_DIR / "projects.json"
 HUB_SETTINGS_PATH: Path = APP_DIR / "hub_settings.json"
+BUILTIN_LOCALES_DIR: Path = APP_DIR / "static" / "locales"
+CUSTOM_LOCALES_DIR: Path = APP_DIR / "custom_locales"
 VALID_THEME_DEPTHS = {"light", "medium", "deep"}
 DEFAULT_REGISTRY: dict = {
     "neon-snake": {
@@ -84,6 +87,7 @@ CONTENT_TYPES = {
 
 ROOT_DIR: Path = Path.cwd().resolve()
 PROJECT_NAME: str = ROOT_DIR.name
+READONLY_MODE: bool = False
 SESSION_TOKEN: str = secrets.token_urlsafe(24)
 
 
@@ -115,7 +119,12 @@ def save_registry(registry: dict):
 
 
 def load_hub_settings() -> dict:
-    defaults = {"theme_enabled": True, "default_tab": "projects", "lang": "auto"}
+    defaults = {
+        "theme_enabled": True,
+        "default_tab": "projects",
+        "lang": "auto",
+        "custom_ai_rules": "",
+    }
     if not HUB_SETTINGS_PATH.exists():
         return defaults
     try:
@@ -135,6 +144,288 @@ def save_hub_settings(updates: dict) -> dict:
         encoding="utf-8",
     )
     return settings
+
+
+MAX_CUSTOM_AI_RULES_CHARS = 4000
+
+
+def save_custom_ai_rules(
+    scope: str = "project",
+    text: str = "",
+    mode: str = "replace",
+    clear_project: bool = False,
+) -> dict:
+    clean_scope = str(scope or "project").strip().lower()
+    clean_mode = str(mode or "replace").strip().lower()
+    clean_text = str(text or "").replace("\r\n", "\n").strip()
+    if len(clean_text) > MAX_CUSTOM_AI_RULES_CHARS:
+        raise ValueError(
+            f"Custom AI rules exceed {MAX_CUSTOM_AI_RULES_CHARS} characters "
+            f"({len(clean_text)}/{MAX_CUSTOM_AI_RULES_CHARS}). Please shorten the text."
+        )
+    if clean_scope == "global":
+        if clean_mode == "append" and clean_text:
+            existing = str(load_hub_settings().get("custom_ai_rules", "") or "").strip()
+            merged = f"{existing}\n{clean_text}".strip() if existing else clean_text
+            if len(merged) > MAX_CUSTOM_AI_RULES_CHARS:
+                raise ValueError(
+                    f"Merged global AI rules exceed {MAX_CUSTOM_AI_RULES_CHARS} characters "
+                    f"({len(merged)}/{MAX_CUSTOM_AI_RULES_CHARS}). Merge aborted; both rules are preserved."
+                )
+            save_hub_settings({"custom_ai_rules": merged})
+        else:
+            save_hub_settings({"custom_ai_rules": clean_text})
+        if clear_project:
+            save_project_config({"custom_ai_rules": ""})
+    else:
+        save_project_config({"custom_ai_rules": clean_text})
+    hub_settings = load_hub_settings()
+    cfg = load_project_config()
+    return {
+        "ok": True,
+        "global_rules": str(hub_settings.get("custom_ai_rules", "") or ""),
+        "project_rules": str(cfg.get("custom_ai_rules", "") or ""),
+    }
+
+
+def _normalize_locale_code(raw: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(raw or "").strip().lower()).strip("-_")
+    return clean[:24]
+
+
+def _parse_locale_file(path: Path, fallback_code: str = "custom") -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    meta = raw.get("_meta") if isinstance(raw.get("_meta"), dict) else {}
+    code = _normalize_locale_code(meta.get("code") or fallback_code) or fallback_code
+    name = str(meta.get("name") or code).strip()[:40] or code
+    msgs = {k: v for k, v in raw.items() if k != "_meta" and isinstance(v, str)}
+    return {"code": code, "name": name, "messages": msgs}
+
+
+def _load_builtin_locales() -> tuple[list[dict], dict[str, dict]]:
+    if not BUILTIN_LOCALES_DIR.is_dir():
+        return [], {}
+    meta_list = []
+    bundles: dict[str, dict] = {}
+    for p in sorted(BUILTIN_LOCALES_DIR.glob("*.json")):
+        parsed = _parse_locale_file(p, fallback_code=p.stem)
+        if parsed:
+            meta_list.append({"code": parsed["code"], "name": parsed["name"], "file": p.name})
+            bundles[parsed["code"]] = parsed["messages"]
+    return meta_list, bundles
+
+
+def list_builtin_locales() -> list[dict]:
+    meta_list, _ = _load_builtin_locales()
+    return meta_list
+
+
+def list_global_locales() -> list[dict]:
+    if not CUSTOM_LOCALES_DIR.is_dir():
+        return []
+    items = []
+    for p in sorted(CUSTOM_LOCALES_DIR.glob("*.json")):
+        parsed = _parse_locale_file(p, fallback_code=p.stem)
+        if parsed:
+            items.append({"code": parsed["code"], "name": parsed["name"], "file": p.name})
+    return items
+
+
+def get_i18n_boot_payload(root_dir: Path | None = None) -> dict:
+    hub_settings = load_hub_settings()
+    saved_lang = str(hub_settings.get("lang", "auto") or "auto").strip().lower()
+    builtin_list, builtin_bundles = _load_builtin_locales()
+    global_list = list_global_locales()
+    base = {
+        "builtins": builtin_bundles,
+        "builtin_locales": builtin_list,
+        "global_locales": global_list,
+        "saved_lang": saved_lang,
+    }
+
+    if root_dir is not None:
+        proj_lang_path = root_dir / PROJECT_LANG_FILENAME
+        parsed = _parse_locale_file(proj_lang_path, fallback_code="project")
+        if parsed:
+            return {
+                **base,
+                "source": "project",
+                "file": PROJECT_LANG_FILENAME,
+                "code": parsed["code"],
+                "name": parsed["name"],
+                "messages": parsed["messages"],
+            }
+
+    if saved_lang != "auto" and saved_lang not in builtin_bundles and CUSTOM_LOCALES_DIR.is_dir():
+        target = CUSTOM_LOCALES_DIR / f"{_normalize_locale_code(saved_lang)}.json"
+        parsed = _parse_locale_file(target, fallback_code=saved_lang)
+        if parsed:
+            return {
+                **base,
+                "source": "global",
+                "file": target.name,
+                "code": parsed["code"],
+                "name": parsed["name"],
+                "messages": parsed["messages"],
+            }
+
+    return {
+        **base,
+        "source": "builtin",
+        "file": "",
+        "code": saved_lang,
+        "name": "",
+        "messages": None,
+    }
+
+
+def init_project_lang_file(
+    messages: dict,
+    code: str = "",
+    name: str = "",
+    overwrite: bool = False,
+) -> dict:
+    if not isinstance(messages, dict) or not messages:
+        raise ValueError("Base locale messages are required.")
+    norm_code = _normalize_locale_code(code) or "custom"
+    clean_name = str(name or norm_code).strip()[:40] or norm_code
+    target = ROOT_DIR / PROJECT_LANG_FILENAME
+    backup_dir = None
+    if target.exists():
+        existing = _parse_locale_file(target, fallback_code="custom")
+        if not overwrite:
+            return {
+                "ok": False,
+                "exists": True,
+                "file": PROJECT_LANG_FILENAME,
+                "code": (existing or {}).get("code") or norm_code,
+                "name": (existing or {}).get("name") or clean_name,
+            }
+        bak_root = create_backup_dir()
+        shutil.copy2(target, bak_root / PROJECT_LANG_FILENAME)
+        manifest = {"written": [PROJECT_LANG_FILENAME], "created": [], "deleted": []}
+        (bak_root / "_manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        prune_old_backups()
+        backup_dir = str(bak_root.relative_to(ROOT_DIR))
+
+    payload = {
+        "_meta": {
+            "code": norm_code,
+            "name": clean_name,
+            "note": "Side Coder custom language pack. Translate the string values below, keep keys and {placeholders} unchanged, then refresh the page.",
+        }
+    }
+    for k, v in messages.items():
+        if isinstance(k, str) and k != "_meta" and isinstance(v, str):
+            payload[k] = v
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return {
+        "ok": True,
+        "file": PROJECT_LANG_FILENAME,
+        "code": norm_code,
+        "name": clean_name,
+        "backup_dir": backup_dir,
+    }
+
+
+def promote_project_lang_to_global(delete_project_file: bool = True, overwrite: bool = False) -> dict:
+    proj_path = ROOT_DIR / PROJECT_LANG_FILENAME
+    parsed = _parse_locale_file(proj_path)
+    if not parsed:
+        raise ValueError(f"{PROJECT_LANG_FILENAME} not found or invalid JSON.")
+    code = parsed["code"]
+    if code in ("zh", "en", "auto"):
+        code = f"custom-{code}"
+    CUSTOM_LOCALES_DIR.mkdir(parents=True, exist_ok=True)
+    dst = CUSTOM_LOCALES_DIR / f"{code}.json"
+    backup_file = None
+    if dst.exists():
+        existing = _parse_locale_file(dst, fallback_code=code)
+        if not overwrite:
+            return {
+                "ok": False,
+                "exists": True,
+                "code": code,
+                "name": (existing or {}).get("name") or code,
+            }
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        bak_dst = CUSTOM_LOCALES_DIR / f"{code}.json.bak.{ts}"
+        shutil.copy2(dst, bak_dst)
+        backup_file = bak_dst.name
+    out_obj = {"_meta": {"code": code, "name": parsed["name"]}, **parsed["messages"]}
+    dst.write_text(json.dumps(out_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    save_hub_settings({"lang": code})
+    removed = False
+    if delete_project_file and proj_path.exists():
+        proj_path.unlink()
+        removed = True
+    return {
+        "ok": True,
+        "code": code,
+        "name": parsed["name"],
+        "removed_project_file": removed,
+        "backup_file": backup_file,
+    }
+
+
+def import_global_locale(
+    raw_data: dict,
+    code_override: str = "",
+    name_override: str = "",
+    overwrite: bool = False,
+) -> dict:
+    if not isinstance(raw_data, dict):
+        raise ValueError("Invalid JSON object for language pack.")
+    meta = raw_data.get("_meta") if isinstance(raw_data.get("_meta"), dict) else {}
+    code = _normalize_locale_code(code_override or meta.get("code") or "")
+    if not code or code in ("zh", "en", "auto"):
+        raise ValueError("Please provide a valid language code (e.g. de, ja, fr, es).")
+    name = str(name_override or meta.get("name") or code).strip()[:40] or code
+    msgs = {k: v for k, v in raw_data.items() if k != "_meta" and isinstance(v, str)}
+    if not msgs:
+        raise ValueError("Language pack contains no valid string entries.")
+    CUSTOM_LOCALES_DIR.mkdir(parents=True, exist_ok=True)
+    dst = CUSTOM_LOCALES_DIR / f"{code}.json"
+    backup_file = None
+    if dst.exists():
+        existing = _parse_locale_file(dst, fallback_code=code)
+        if not overwrite:
+            return {
+                "ok": False,
+                "exists": True,
+                "code": code,
+                "name": (existing or {}).get("name") or code,
+            }
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        bak_dst = CUSTOM_LOCALES_DIR / f"{code}.json.bak.{ts}"
+        shutil.copy2(dst, bak_dst)
+        backup_file = bak_dst.name
+    out_obj = {"_meta": {"code": code, "name": name}, **msgs}
+    dst.write_text(json.dumps(out_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return {"ok": True, "code": code, "name": name, "count": len(msgs), "backup_file": backup_file}
+
+
+def delete_global_locale(code: str) -> dict:
+    norm = _normalize_locale_code(code)
+    if not norm:
+        raise ValueError("Invalid language code.")
+    target = CUSTOM_LOCALES_DIR / f"{norm}.json"
+    if not target.is_file():
+        raise FileNotFoundError(f"Language pack '{norm}' not found.")
+    target.unlink()
+    settings = load_hub_settings()
+    if settings.get("lang") == norm:
+        save_hub_settings({"lang": "auto"})
+    return {"ok": True, "deleted": norm}
 
 
 def normalize_project_version(raw: str | None) -> str:
@@ -165,7 +456,12 @@ def get_project_theme_info(root_dir: Path, project_name: str) -> dict:
     if depth not in VALID_THEME_DEPTHS:
         depth = "light"
     version = normalize_project_version((matched or {}).get("version"))
-    return {"theme": theme, "depth": depth, "version": version}
+    readonly = bool((matched or {}).get("readonly", False))
+    return {"theme": theme, "depth": depth, "version": version, "readonly": readonly}
+
+
+def is_project_readonly() -> bool:
+    return bool(READONLY_MODE or get_project_theme_info(ROOT_DIR, PROJECT_NAME).get("readonly", False))
 
 
 def print_registry():
@@ -290,8 +586,9 @@ def resolve_project_port(
     requested_port: int = 0,
     preferred_port: int = 0,
     excluded_ports: set[int] | None = None,
+    readonly: bool = False,
 ) -> tuple[int, bool]:
-    """返回 (port, already_running)。首次启动写入 .code_desk.json，后续固定复用。"""
+    """返回 (port, already_running)。首次启动写入 .code_desk.json（只读项目不写），后续固定复用。"""
     cfg_path = root_dir / CONFIG_FILENAME
     saved_port = 0
     if cfg_path.exists():
@@ -306,14 +603,15 @@ def resolve_project_port(
         if is_same_project_running(target_port, root_dir):
             return target_port, True
         if (requested_port or target_port not in skip) and is_port_free(target_port):
-            if target_port != saved_port:
+            if target_port != saved_port and not readonly:
                 save_project_config({"port": target_port}, root_dir)
             return target_port, False
         if requested_port:
             raise SystemExit(f"Error: requested port {requested_port} is already in use.")
 
     new_port = find_free_port("127.0.0.1", excluded=excluded_ports)
-    save_project_config({"port": new_port}, root_dir)
+    if not readonly:
+        save_project_config({"port": new_port}, root_dir)
     return new_port, False
 
 
@@ -465,7 +763,7 @@ def list_project_entries() -> tuple[list[str], list[str]]:
 def export_project_zip() -> dict:
     """将当前项目打包为干净的发布用 ZIP 并保存到项目根目录（自动排除忽略目录、配置、敏感文件、根级 ZIP 与各级 .gitignore 规则）。"""
     scoped_cache: dict[Path, list[tuple[Path, list[tuple[str, bool]]]]] = {}
-    extra_ignore_files = {".DS_Store", "Thumbs.db"}
+    extra_ignore_files = {".DS_Store", "Thumbs.db", PROJECT_LANG_FILENAME}
     safe_base = re.sub(r"[^A-Za-z0-9._-]+", "-", PROJECT_NAME).strip(".-") or "project"
     proj_ver = get_project_theme_info(ROOT_DIR, PROJECT_NAME)["version"]
     safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "-", proj_ver).strip(".-") or DEFAULT_PROJECT_VERSION
@@ -734,8 +1032,8 @@ def parse_patch_payload(raw_text: str) -> dict:
     >>>> REPLACE
     """
     text = raw_text.replace("\r\n", "\n")
-    text = re.sub(r"^```[a-zA-Z0-9_-]*\n", "", text.strip())
-    text = re.sub(r"\n```$", "", text.strip())
+    text = re.sub(r"^`{3,}[a-zA-Z0-9_-]*\n", "", text.strip())
+    text = re.sub(r"\n`{3,}$", "", text.strip())
 
     lines = text.split("\n")
     last_non_empty_idx = -1
@@ -1396,6 +1694,7 @@ def _is_tool_internal_path(path_str: str) -> bool:
         clean = clean.removeprefix("./")
     return (
         clean == ".code_desk.json"
+        or clean == PROJECT_LANG_FILENAME
         or clean == ".code_desk_bak"
         or clean.startswith(".code_desk_bak/")
         or clean == TRASH_DIR_NAME
@@ -2183,8 +2482,8 @@ def inspect_clipboard_for_project(last_hash: str = "") -> dict:
         return {"changed": False, "hash": clip_hash}
 
     clean = text.replace("\r\n", "\n").strip()
-    clean = re.sub(r"^```[a-zA-Z0-9_-]*\n", "", clean)
-    clean = re.sub(r"\n```$", "", clean)
+    clean = re.sub(r"^`{3,}[a-zA-Z0-9_-]*\n", "", clean)
+    clean = re.sub(r"\n`{3,}$", "", clean)
 
     proj_match = re.search(r"^PROJECT:\s*(.+)$", clean, flags=re.MULTILINE)
     declared_project = proj_match.group(1).strip() if proj_match else ""
@@ -2194,6 +2493,8 @@ def inspect_clipboard_for_project(last_hash: str = "") -> dict:
     file_matches = re.findall(r"^(?:===+\s*)?FILE:\s*(.+?)(?:\s*===+)?\s*$", clean, flags=re.MULTILINE)
     mode_match = re.search(r"^MODE:\s*(PATCH|FULL|DELETE)\s*$", clean, flags=re.MULTILINE | re.IGNORECASE)
     if file_matches and mode_match:
+        if is_project_readonly():
+            return {"changed": True, "hash": clip_hash, "kind": "none"}
         return {
             "changed": True,
             "hash": clip_hash,
@@ -2252,7 +2553,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
         data = target.read_bytes()
         if rel_name.lstrip("/") == "index.html":
             html = data.decode("utf-8", errors="replace")
-            token_script = f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};</script></head>"
+            i18n_boot = get_i18n_boot_payload(ROOT_DIR)
+            boot_json = json.dumps(i18n_boot, ensure_ascii=False).replace("</", "<\\/")
+            token_script = (
+                f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};"
+                f"window.__CODE_DESK_I18N_BOOT__ = {boot_json};</script></head>"
+            )
             if "</head>" in html:
                 html = html.replace("</head>", token_script, 1)
             data = html.encode("utf-8")
@@ -2302,10 +2608,13 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 "project": PROJECT_NAME,
                 "project_version": theme_info["version"],
                 "root": str(ROOT_DIR),
+                "readonly": bool(READONLY_MODE or theme_info.get("readonly", False)),
                 "theme_enabled": bool(hub_settings.get("theme_enabled", True)),
                 "theme": theme_info["theme"],
                 "depth": theme_info["depth"],
                 "lang": str(hub_settings.get("lang", "auto") or "auto"),
+                "custom_ai_rules_global": str(hub_settings.get("custom_ai_rules", "") or ""),
+                "custom_ai_rules_project": str(cfg.get("custom_ai_rules", "") or ""),
                 "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
                 "auto_test_cmd": str(cfg.get("auto_test_cmd", "")),
                 "dev_server_cmd": dev_status["command"],
@@ -2431,6 +2740,33 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
         if sec_err:
             self._send_json({"error": sec_err}, status=403)
             return
+        readonly_blocked = {
+            "/api/apply",
+            "/api/undo",
+            "/api/create",
+            "/api/rename",
+            "/api/delete",
+            "/api/trash/restore",
+            "/api/trash/empty",
+            "/api/git/commit",
+            "/api/git/remote",
+            "/api/git/gitignore",
+            "/api/git/identity",
+            "/api/lang/init-project",
+            "/api/lang/promote",
+            "/api/run",
+            "/api/export",
+            "/api/auto-test",
+            "/api/dev/config",
+            "/api/dev/start",
+            "/api/dev/restart",
+        }
+        if parsed.path in readonly_blocked and is_project_readonly():
+            self._send_json(
+                {"error": "Project is in read-only mode; file modifications are disabled."},
+                status=403,
+            )
+            return
         try:
             payload = self._read_json()
             if parsed.path == "/api/preview":
@@ -2503,10 +2839,48 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/lang":
                 raw_lang = str(payload.get("lang", "auto") or "auto").strip().lower()
-                if raw_lang not in ("zh", "en", "auto"):
+                valid_codes = (
+                    {"auto"}
+                    | {item["code"] for item in list_builtin_locales()}
+                    | {item["code"] for item in list_global_locales()}
+                )
+                if raw_lang not in valid_codes:
                     raw_lang = "auto"
                 settings = save_hub_settings({"lang": raw_lang})
                 self._send_json({"ok": True, "lang": settings.get("lang", "auto")})
+                return
+            if parsed.path == "/api/custom-rules":
+                scope = str(payload.get("scope", "project") or "project").strip().lower()
+                clear_proj = bool(payload.get("clear_project", False))
+                if (scope != "global" or clear_proj) and is_project_readonly():
+                    self._send_json(
+                        {"error": "Project is in read-only mode; project-level settings cannot be written."},
+                        status=403,
+                    )
+                    return
+                res = save_custom_ai_rules(
+                    scope=scope,
+                    text=str(payload.get("text", "")),
+                    mode=str(payload.get("mode", "replace") or "replace"),
+                    clear_project=clear_proj,
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/lang/init-project":
+                res = init_project_lang_file(
+                    payload.get("messages") or {},
+                    str(payload.get("code", "")),
+                    str(payload.get("name", "")),
+                    overwrite=bool(payload.get("overwrite", False)),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/lang/promote":
+                res = promote_project_lang_to_global(
+                    delete_project_file=bool(payload.get("delete_project_file", True)),
+                    overwrite=bool(payload.get("overwrite", False)),
+                )
+                self._send_json(res)
                 return
 
             if parsed.path == "/api/auto-test":
@@ -2779,6 +3153,7 @@ def _probe_project_entry(name: str, info: dict) -> dict:
         "port": port,
         "version": normalize_project_version(info.get("version")),
         "description": str(info.get("description", "") or "").strip(),
+        "readonly": bool(info.get("readonly", False)),
         "theme": str(info.get("theme", "") or "").strip(),
         "depth": depth,
         "url": f"http://127.0.0.1:{port}" if port else "",
@@ -2855,18 +3230,20 @@ def hub_add_project(
     start: bool = False,
     description: str = "",
     version: str = DEFAULT_PROJECT_VERSION,
+    readonly: bool = False,
 ) -> dict:
     alias = validate_project_alias(name)
     root_raw = str(root or "").strip()
     desc = str(description or "").strip()[:120]
     ver = normalize_project_version(version)
+    is_ro = bool(readonly)
     if not root_raw:
         raise ValueError("Project folder path is required.")
     root_dir = Path(root_raw).expanduser().resolve()
     if root_dir.exists() and not root_dir.is_dir():
         raise ValueError(f"Path exists and is not a directory: {root_dir}")
     if not root_dir.exists():
-        if create:
+        if create and not is_ro:
             root_dir.mkdir(parents=True, exist_ok=True)
         else:
             raise ValueError(f"Directory does not exist: {root_dir}")
@@ -2885,10 +3262,13 @@ def hub_add_project(
         requested_port=0,
         preferred_port=preferred_port,
         excluded_ports=excluded,
+        readonly=is_ro,
     )
     entry = {"root": str(root_dir), "port": port, "version": ver}
     if desc:
         entry["description"] = desc
+    if is_ro:
+        entry["readonly"] = True
     if reg_entry.get("theme"):
         entry["theme"] = str(reg_entry["theme"]).strip()
     if reg_entry.get("depth") in VALID_THEME_DEPTHS:
@@ -2908,6 +3288,7 @@ def hub_add_project(
         "port": port,
         "version": ver,
         "description": desc,
+        "readonly": is_ro,
         "url": f"http://127.0.0.1:{port}",
         "running": started,
     }
@@ -2917,6 +3298,7 @@ def hub_update_project_description(
     name: str,
     description: str = "",
     version: str | None = None,
+    readonly: bool | None = None,
 ) -> dict:
     alias = str(name or "").strip()
     desc = str(description or "").strip()[:120]
@@ -2930,6 +3312,11 @@ def hub_update_project_description(
         entry.pop("description", None)
     if version is not None:
         entry["version"] = normalize_project_version(version)
+    if readonly is not None:
+        if readonly:
+            entry["readonly"] = True
+        else:
+            entry.pop("readonly", None)
     registry[alias] = entry
     save_registry(registry)
     return {
@@ -2937,6 +3324,7 @@ def hub_update_project_description(
         "name": alias,
         "description": desc,
         "version": normalize_project_version(entry.get("version")),
+        "readonly": bool(entry.get("readonly", False)),
     }
 
 
@@ -3071,6 +3459,7 @@ def hub_start_project(name: str) -> dict:
         requested_port=0,
         preferred_port=preferred_port,
         excluded_ports=excluded,
+        readonly=bool(info.get("readonly", False)),
     )
     if port != preferred_port:
         updated_info = dict(info)
@@ -3139,7 +3528,12 @@ class HubHandler(BaseHTTPRequestHandler):
         data = target.read_bytes()
         if rel_name.lstrip("/") == "hub.html":
             html = data.decode("utf-8", errors="replace")
-            token_script = f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};</script></head>"
+            i18n_boot = get_i18n_boot_payload(None)
+            boot_json = json.dumps(i18n_boot, ensure_ascii=False).replace("</", "<\\/")
+            token_script = (
+                f"<script>window.__CODE_DESK_TOKEN__ = {json.dumps(SESSION_TOKEN)};"
+                f"window.__CODE_DESK_I18N_BOOT__ = {boot_json};</script></head>"
+            )
             if "</head>" in html:
                 html = html.replace("</head>", token_script, 1)
             data = html.encode("utf-8")
@@ -3195,6 +3589,9 @@ class HubHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/hub/projects":
             self._send_json({"projects": list_hub_projects()})
             return
+        if parsed.path == "/api/hub/locales":
+            self._send_json({"locales": list_global_locales()})
+            return
         self.send_error(404)
 
     def do_POST(self):
@@ -3213,6 +3610,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     start=bool(payload.get("start", False)),
                     description=str(payload.get("description", "")),
                     version=str(payload.get("version", DEFAULT_PROJECT_VERSION)),
+                    readonly=bool(payload.get("readonly", False)),
                 )
                 self._send_json(res)
                 return
@@ -3221,6 +3619,7 @@ class HubHandler(BaseHTTPRequestHandler):
                     payload.get("name", ""),
                     str(payload.get("description", "")),
                     version=payload.get("version") if "version" in payload else None,
+                    readonly=bool(payload.get("readonly")) if "readonly" in payload else None,
                 )
                 self._send_json(res)
                 return
@@ -3242,10 +3641,28 @@ class HubHandler(BaseHTTPRequestHandler):
                         updates["default_tab"] = tab
                 if "lang" in payload:
                     raw_lang = str(payload.get("lang", "auto") or "auto").strip().lower()
-                    if raw_lang in ("zh", "en", "auto"):
+                    valid_codes = (
+                        {"auto"}
+                        | {item["code"] for item in list_builtin_locales()}
+                        | {item["code"] for item in list_global_locales()}
+                    )
+                    if raw_lang in valid_codes:
                         updates["lang"] = raw_lang
                 settings = save_hub_settings(updates)
                 self._send_json({"ok": True, **settings})
+                return
+            if parsed.path == "/api/hub/locales/import":
+                res = import_global_locale(
+                    payload.get("data") or {},
+                    str(payload.get("code", "")),
+                    str(payload.get("name", "")),
+                    overwrite=bool(payload.get("overwrite", False)),
+                )
+                self._send_json(res)
+                return
+            if parsed.path == "/api/hub/locales/delete":
+                res = delete_global_locale(str(payload.get("code", "")))
+                self._send_json(res)
                 return
             if parsed.path == "/api/hub/browse":
                 res = hub_pick_directory(str(payload.get("initial_dir", "")))
@@ -3311,7 +3728,7 @@ class HubHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    global ROOT_DIR, PROJECT_NAME
+    global ROOT_DIR, PROJECT_NAME, READONLY_MODE
     parser = argparse.ArgumentParser(description="Side Coder - Local Code Workbench")
     parser.add_argument("--hub", action="store_true", help="Start the Side Coder Hub launcher dashboard (default port 49999)")
     parser.add_argument("--root", default=None, help="Target project root directory")
@@ -3322,8 +3739,10 @@ def main():
     parser.add_argument("--bg", action="store_true", help="Run silently in background without a terminal window")
     parser.add_argument("--stop", action="store_true", help="Stop the running server for this project")
     parser.add_argument("--list", action="store_true", help="List all registered project aliases")
+    parser.add_argument("--readonly", action="store_true", help="Open project in read-only mode (block all file writes)")
     parser.add_argument("--no-open", action="store_true", help="Do not auto-open browser on startup")
     args = parser.parse_args()
+    READONLY_MODE = bool(args.readonly)
 
     if args.list:
         print_registry()
@@ -3453,6 +3872,7 @@ def main():
         requested_port=args.port,
         preferred_port=preferred_port,
         excluded_ports=excluded_ports,
+        readonly=bool(READONLY_MODE or (isinstance(reg_entry, dict) and reg_entry.get("readonly", False))),
     )
 
     if alias:
