@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 DEFAULT_PROJECT_VERSION = "0.1.0"
 
 IGNORE_DIRS = {

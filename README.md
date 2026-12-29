@@ -2,7 +2,7 @@
 
 English | [中文说明](#中文说明)
 
-A zero-dependency local code workbench built for **browser sidebar AI** (**Chrome Gemini Side Panel** & **Edge Copilot Sidebar**) — use your browser's native AI quota for local coding with no API key needed.
+**Running out of Antigravity quota while your Gemini web quota sits unused?** Side Coder lets you use your chat quota directly through your browser's native AI sidebar (**Chrome Gemini Side Panel** & **Edge Copilot Sidebar**) to code locally, edit project files, preview patches, and run tests—no API key, browser extension, MCP server, or tunneling required.
 
 > *Let Google and Microsoft make sidebar AI smarter—Side Coder gives them an ever-better local workspace to work in.*
 
@@ -69,7 +69,7 @@ python side_server.py --hub --stop          # Stop Hub
 
 ## 中文说明
 
-专为**浏览器侧栏 AI** 打造的零依赖本地代码工作台（适配 **Chrome Gemini 侧栏** 与 **Edge Copilot 侧栏**）——直接利用浏览器原生 AI 读页能力进行本地编程，使用网页端聊天额度，无需 API Key。
+**Antigravity 额度不够用，Gemini 网页版额度却用不完？** Side Coder 让你直接使用聊天额度，利用浏览器原生 AI 侧边栏（**Chrome Gemini 侧栏** / **Edge Copilot 侧栏**）进行本地编程、修改项目文件、预览补丁、运行测试——无需 API Key、浏览器扩展、MCP 服务或公网穿透。
 
 > *让 Google 和 Microsoft 负责把侧栏 AI 变得更聪明，Side Coder 负责给越来越聪明的它们，提供一个越来越顺手的工作环境。*
 
