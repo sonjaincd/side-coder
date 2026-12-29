@@ -184,6 +184,7 @@ async function init() {
   renderLangBanner();
   initDuplicateTabGuard();
   await refreshFiles();
+  maybeOpenLangTrialModal();
   startClipboardWatcher();
 }
 
@@ -336,6 +337,8 @@ function syncSettingsModal(syncCmdInput = false) {
 
   const clipCb = document.getElementById('set-clip-watch');
   if (clipCb) clipCb.checked = isClipWatchEnabled();
+  const skipDelCb = document.getElementById('set-skip-delete-confirm');
+  if (skipDelCb) skipDelCb.checked = isSkipDeleteConfirmEnabled();
 
   const atCb = document.getElementById('set-autotest-cb');
   const atCmd = document.getElementById('set-autotest-cmd');
@@ -531,7 +534,9 @@ function onSettingsThemeChange(mode) {
 
 const LAST_NON_EN_LANG_KEY = 'code_desk_last_non_en_lang';
 const LANG_TRIAL_DISMISS_KEY = 'code_desk_lang_trial_dismissed';
+const LANG_TRIAL_DISMISS_PROJECT_PREFIX = 'code_desk_lang_trial_dismissed::';
 let __LANG_BANNER_CTX__ = null;
+let __LANG_TRIAL_MODAL_CTX__ = null;
 
 function getLocaleDisplayName(code) {
   const state = typeof getI18nState === 'function' ? getI18nState() : {};
@@ -567,11 +572,16 @@ function getPreferredNonEnLang() {
   return 'zh';
 }
 
+function getLangTrialProjectDismissKey() {
+  return LANG_TRIAL_DISMISS_PROJECT_PREFIX + (metaInfo.project || 'default');
+}
+
 function detectUnsupportedBrowserLang() {
   const state = typeof getI18nState === 'function' ? getI18nState() : {};
   if (state.source !== 'builtin') return null;
   try {
     if (localStorage.getItem(LANG_TRIAL_DISMISS_KEY) === '1') return null;
+    if (localStorage.getItem(getLangTrialProjectDismissKey()) === '1') return null;
   } catch (e) {}
   const raw = String(state.browserRawLang || navigator.language || '').trim();
   const base = raw.toLowerCase().split(/[-_]/)[0];
@@ -581,7 +591,7 @@ function detectUnsupportedBrowserLang() {
     ...(state.globalLocales || []).map(i => i.code),
   ]);
   if (known.has(raw.toLowerCase()) || known.has(base)) return null;
-  return { code: base, name: getLocaleDisplayName(base) };
+  return { code: base, name: getLocaleDisplayName(base), raw };
 }
 
 function hideLangBanner() {
@@ -596,10 +606,15 @@ function renderLangBanner() {
   if (state.source === 'project') {
     __LANG_BANNER_CTX__ = { code: state.code, name: state.name || state.code };
     const isZh = getLang() === 'zh';
+    const isDraft = !state.code || state.code === 'draft' || state.code === 'custom';
     const label = (state.name || state.code) + ' (' + state.code + ')';
-    const text = isZh
-      ? '项目语言包已生效：' + label + '（.sidecoder-lang.json）'
-      : 'Project language pack active: ' + label + ' (.sidecoder-lang.json)';
+    const text = isDraft
+      ? (isZh
+        ? '语言包草稿已就绪（.sidecoder-lang.json），请先让 AI 翻译并更新语言代码后再设为全局'
+        : 'Language pack draft ready (.sidecoder-lang.json). Ask AI to translate it before setting as global.')
+      : (isZh
+        ? '项目语言包已生效：' + label + '（.sidecoder-lang.json）'
+        : 'Project language pack active: ' + label + ' (.sidecoder-lang.json)');
     const btnPromote = isZh ? '设为全局并清理' : 'Set Global & Clean Up';
     const btnPrompt = isZh ? '复制 AI 翻译指令' : 'Copy AI Translate Prompt';
     el.innerHTML =
@@ -612,20 +627,88 @@ function renderLangBanner() {
     el.style.display = 'flex';
     return;
   }
-  const detected = detectUnsupportedBrowserLang();
-  if (detected) {
-    __LANG_BANNER_CTX__ = detected;
-    el.innerHTML =
-      '<span>Detected browser language: <strong>' + escapeHtml(detected.name) + ' (' + escapeHtml(detected.code) + ')</strong>. Create your own language pack with AI as a 1-minute hands-on tutorial?</span>' +
-      '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
-      '<button type="button" style="padding:3px 10px; font-size:12px;" onclick="startDetectedLangTrial()">Create ' + escapeHtml(detected.name) + ' Pack</button>' +
-      '<button type="button" class="secondary" style="padding:3px 8px; font-size:12px;" onclick="dismissLangTrialBanner()">Dismiss</button>' +
-      '</div>';
-    el.style.display = 'flex';
-    return;
-  }
   __LANG_BANNER_CTX__ = null;
   el.style.display = 'none';
+}
+
+function maybeOpenLangTrialModal() {
+  if (isReadOnly()) return;
+  const detected = detectUnsupportedBrowserLang();
+  if (!detected) return;
+  openLangTrialModal(detected);
+}
+
+function openLangTrialModal(detected) {
+  const modal = document.getElementById('lang-trial-modal');
+  if (!modal || !detected) return;
+  __LANG_TRIAL_MODAL_CTX__ = detected;
+  const titleEl = document.getElementById('lang-trial-title');
+  const descEl = document.getElementById('lang-trial-desc');
+  const subEl = document.getElementById('lang-trial-sub');
+  const createBtn = document.getElementById('btn-lang-trial-create');
+  const stepAsk = document.getElementById('lang-trial-step-ask');
+  const stepPrompt = document.getElementById('lang-trial-step-prompt');
+  const footAsk = document.getElementById('lang-trial-foot-ask');
+  const footPrompt = document.getElementById('lang-trial-foot-prompt');
+  if (titleEl) titleEl.textContent = t('langTrialModalTitle');
+  if (descEl) descEl.textContent = t('langTrialModalDesc', { name: detected.name, code: detected.code });
+  if (subEl) subEl.textContent = t('langTrialModalSub');
+  if (createBtn) createBtn.textContent = t('langTrialCreateBtn', { name: detected.name });
+  if (stepAsk) stepAsk.style.display = 'flex';
+  if (stepPrompt) stepPrompt.style.display = 'none';
+  if (footAsk) footAsk.style.display = 'flex';
+  if (footPrompt) footPrompt.style.display = 'none';
+  modal.classList.add('open');
+}
+
+function dismissLangTrialModal(scope) {
+  try {
+    if (scope === 'all') {
+      localStorage.setItem(LANG_TRIAL_DISMISS_KEY, '1');
+    } else {
+      localStorage.setItem(getLangTrialProjectDismissKey(), '1');
+    }
+  } catch (e) {}
+  closeModal('lang-trial-modal');
+}
+
+async function acceptLangTrialModal() {
+  if (!__LANG_TRIAL_MODAL_CTX__) return;
+  const { code, name } = __LANG_TRIAL_MODAL_CTX__;
+  const promptText = await startCustomLangTrial(code, name, true);
+  if (!promptText) return;
+  const stepAsk = document.getElementById('lang-trial-step-ask');
+  const stepPrompt = document.getElementById('lang-trial-step-prompt');
+  const footAsk = document.getElementById('lang-trial-foot-ask');
+  const footPrompt = document.getElementById('lang-trial-foot-prompt');
+  const hintEl = document.getElementById('lang-trial-prompt-hint');
+  const ta = document.getElementById('lang-trial-prompt-text');
+  if (hintEl) hintEl.textContent = t('langTrialPromptHint', { name, code });
+  if (ta) ta.value = promptText;
+  if (stepAsk) stepAsk.style.display = 'none';
+  if (stepPrompt) stepPrompt.style.display = 'flex';
+  if (footAsk) footAsk.style.display = 'none';
+  if (footPrompt) footPrompt.style.display = 'flex';
+  if (ta) {
+    ta.focus();
+    ta.select();
+  }
+}
+
+async function copyLangTrialPromptAndClose() {
+  const ta = document.getElementById('lang-trial-prompt-text');
+  const text = ta ? ta.value : '';
+  if (!text) {
+    closeModal('lang-trial-modal');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    closeModal('lang-trial-modal');
+    showToast(t('langTrialPromptCopied'), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
 }
 
 function copyActiveLangPrompt() {
@@ -634,42 +717,30 @@ function copyActiveLangPrompt() {
   }
 }
 
-function startDetectedLangTrial() {
-  if (__LANG_BANNER_CTX__) {
-    startCustomLangTrial(__LANG_BANNER_CTX__.code, __LANG_BANNER_CTX__.name);
-  }
-}
-
-function dismissLangTrialBanner() {
-  try { localStorage.setItem(LANG_TRIAL_DISMISS_KEY, '1'); } catch (e) {}
-  hideLangBanner();
-}
-
-async function copyLangTranslatePrompt(code, name) {
+function buildLangTranslatePrompt(code, name) {
   const proj = metaInfo.project || 'project';
-  const promptText = [
-    'Please translate the Side Coder language pack file .sidecoder-lang.json in project "' + proj + '" into ' + name + ' (code: ' + code + ').',
+  return [
+    'Please communicate with me in ' + name + ' (' + code + '), and translate the Side Coder language pack file .sidecoder-lang.json in project "' + proj + '" into ' + name + ' (code: ' + code + ').',
     'Requirements:',
     '1. Keep all JSON keys and all {placeholders} (like {project}, {count}, {err}) strictly unchanged.',
     '2. Update "_meta.code" to the standard 2-letter ISO language code (e.g. "' + code + '") and "_meta.name" to its native name (e.g. "' + name + '").',
     '3. Output the complete updated .sidecoder-lang.json using Side Coder FULL mode patch format and end with === END ===.',
   ].join('\n');
+}
+
+async function copyLangTranslatePrompt(code, name) {
+  const promptText = buildLangTranslatePrompt(code, name);
   try {
     await navigator.clipboard.writeText(promptText);
-    showToast(
-      getLang() === 'zh'
-        ? '已复制翻译指令！在右侧 AI 侧栏按 Ctrl+V 发送，应用补丁后刷新页面即可生效。'
-        : 'Translation prompt copied! Paste it to the sidebar AI, apply the patch, then refresh.',
-      'success'
-    );
+    showToast(t('langTrialPromptCopied'), 'success');
   } catch (e) {
     showToast(t('copyFailManual'), 'error');
   }
 }
 
-async function startCustomLangTrial(presetCode = '', presetName = '') {
-  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
-  if (!confirmDiscardUnsaved(t('actionCreateLang'))) return;
+async function startCustomLangTrial(presetCode = '', presetName = '', returnPromptOnly = false) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return null; }
+  if (!confirmDiscardUnsaved(t('actionCreateLang'))) return null;
   let code = String(presetCode || '').trim().toLowerCase();
   let name = String(presetName || '').trim();
   if (!code) {
@@ -680,9 +751,9 @@ async function startCustomLangTrial(presetCode = '', presetName = '') {
         : 'Enter target language code (e.g. de, ja, fr, es, ko):',
       'de'
     );
-    if (raw === null) return;
+    if (raw === null) return null;
     code = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    if (!code) return;
+    if (!code) return null;
     name = getLocaleDisplayName(code);
   }
   const baseMessages = typeof getBaseLocale === 'function' ? getBaseLocale('en') : {};
@@ -695,7 +766,7 @@ async function startCustomLangTrial(presetCode = '', presetName = '') {
     let data = await res.json();
     if (data.error) {
       showToast(t('opFail', { err: data.error }), 'error');
-      return;
+      return null;
     }
     const targetFile = data.file || '.sidecoder-lang.json';
     if (data.exists) {
@@ -703,7 +774,7 @@ async function startCustomLangTrial(presetCode = '', presetName = '') {
       const editExisting = confirm(t('langExistsEditConfirm', { file: targetFile, label: existingLabel }));
       if (!editExisting) {
         const doOverwrite = confirm(t('langExistsOverwriteConfirm', { file: targetFile }));
-        if (!doOverwrite) return;
+        if (!doOverwrite) return null;
         res = await fetch('/api/lang/init-project', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -712,7 +783,7 @@ async function startCustomLangTrial(presetCode = '', presetName = '') {
         data = await res.json();
         if (data.error) {
           showToast(t('opFail', { err: data.error }), 'error');
-          return;
+          return null;
         }
         if (data.backup_dir) {
           showToast(t('langBackupDoneToast', { backup: data.backup_dir }), 'info');
@@ -723,9 +794,16 @@ async function startCustomLangTrial(presetCode = '', presetName = '') {
     editingFiles.clear();
     editDrafts.clear();
     await refreshFiles();
-    await copyLangTranslatePrompt(data.code || code, data.name || name);
+    const isDraftCode = !data.code || data.code === 'draft' || data.code === 'custom';
+    const finalCode = isDraftCode ? (data.target_code || code) : data.code;
+    const finalName = isDraftCode ? (data.target_name || name) : (data.name || name);
+    const promptText = buildLangTranslatePrompt(finalCode, finalName);
+    if (returnPromptOnly) return promptText;
+    await copyLangTranslatePrompt(finalCode, finalName);
+    return promptText;
   } catch (e) {
     showToast(t('reqErr', { err: e.message }), 'error');
+    return null;
   }
 }
 
@@ -824,6 +902,28 @@ async function onSettingsLangChange(target) {
   }
   const langLabel = getLocaleDisplayName(next);
   showToast(t(persisted ? 'langSwitched' : 'langSaveWarn', { lang: langLabel }), persisted ? 'success' : 'warn');
+}
+
+const SKIP_DELETE_CONFIRM_KEY = 'code_desk_skip_delete_confirm';
+
+function isSkipDeleteConfirmEnabled() {
+  try {
+    return localStorage.getItem(SKIP_DELETE_CONFIRM_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function setSkipDeleteConfirmEnabled(enabled) {
+  try {
+    localStorage.setItem(SKIP_DELETE_CONFIRM_KEY, enabled ? '1' : '0');
+  } catch (e) {}
+  const cb = document.getElementById('set-skip-delete-confirm');
+  if (cb) cb.checked = Boolean(enabled);
+}
+
+function onSettingsSkipDeleteChange(checked) {
+  setSkipDeleteConfirmEnabled(checked);
 }
 
 function onSettingsClipChange(checked) {
@@ -2134,6 +2234,44 @@ async function previewPatchText(rawText) {
   const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
   const missingEndMarker = data.has_end_marker === false;
   const failedLines = [];
+
+  const isPureDeletePatch =
+    !projectMismatch &&
+    !missingEndMarker &&
+    Array.isArray(data.items) &&
+    data.items.length > 0 &&
+    data.items.every(item => item.ok && item.mode === 'DELETE');
+
+  if (isPureDeletePatch) {
+    pendingChanges = data.items.map(item => ({
+      file: item.file,
+      mode: 'DELETE',
+      new_content: null,
+      base_hash: item.base_hash,
+    }));
+    if (isSkipDeleteConfirmEnabled()) {
+      await applyChanges();
+      return;
+    }
+    const descEl = document.getElementById('delete-confirm-desc');
+    const listEl = document.getElementById('delete-confirm-list');
+    const skipCb = document.getElementById('delete-skip-confirm-cb');
+    if (descEl) {
+      const fallback = getLang() === 'zh'
+        ? `AI 试图删除以下 ${pendingChanges.length} 个文件，确认移入回收站吗？`
+        : `AI wants to delete ${pendingChanges.length} file(s). Move them to Trash?`;
+      const translated = t('deleteModalDesc', { count: pendingChanges.length });
+      descEl.textContent = translated === 'deleteModalDesc' ? fallback : translated;
+    }
+    if (listEl) {
+      listEl.innerHTML = pendingChanges.map(ch =>
+        `<div style="padding:6px 10px; border-radius:4px; background:rgba(244,135,113,0.1); border:1px solid rgba(244,135,113,0.35); font-family:Consolas,monospace; font-size:12px; word-break:break-all;">${escapeHtml(ch.file)}</div>`
+      ).join('');
+    }
+    if (skipCb) skipCb.checked = false;
+    document.getElementById('delete-confirm-modal').classList.add('open');
+    return;
+  }
   if (data.project_warning) {
     html += `<div class="err-box">${escapeHtml(data.project_warning)}</div>`;
   }
@@ -2315,6 +2453,15 @@ async function copyPatchFixPrompt() {
   }
 }
 
+async function confirmDeleteChanges() {
+  const skipCb = document.getElementById('delete-skip-confirm-cb');
+  if (skipCb && skipCb.checked) {
+    setSkipDeleteConfirmEnabled(true);
+  }
+  closeModal('delete-confirm-modal');
+  await applyChanges();
+}
+
 async function applyChanges() {
   if (!pendingChanges.length) return;
   if (autoTestSaving) {
@@ -2356,8 +2503,19 @@ async function applyChanges() {
   if ((data.written || []).length) summaryParts.push(t('summaryWritten', { count: data.written.length }));
   if (deletedList.length) summaryParts.push(t('summaryDeleted', { count: deletedList.length }));
   const changedFiles = [...(data.written || []), ...deletedList];
+  const updatedProjectLang = (data.written || []).some(f => normalizePatchFilePath(f) === '.sidecoder-lang.json');
   showToast(t('applyDoneToast', { summary: summaryParts.join(', ') || t('summaryNoChange'), backup: data.backup_dir }), 'success', runAction);
   closeModal('diff-modal');
+  if (updatedProjectLang) {
+    showToast(
+      getLang() === 'zh'
+        ? '项目语言包已更新，正在自动刷新页面以生效…'
+        : 'Language pack updated. Reloading page to apply…',
+      'info'
+    );
+    setTimeout(() => location.reload(), 900);
+    return;
+  }
   await refreshFiles();
   triggerAutoRestartIfEnabled();
   triggerAutoTestIfEnabled(changedFiles);

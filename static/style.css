@@ -42,6 +42,7 @@ button:disabled, button:disabled:hover { background: #3c3c3c; color: #8c8c8c; cu
 .git-badge-warn { background: rgba(210, 153, 34, 0.22); color: #f2cc60; border: 1px solid rgba(210, 153, 34, 0.45); }
 .git-input { width: 100%; box-sizing: border-box; background: #1e1e1e; color: #e0e0e0; border: 1px solid #3c3c3c; border-radius: 4px; padding: 8px 10px; font-size: 13px; outline: none; }
 .git-input:focus { border-color: #0e639c; }
+.git-msg-textarea { resize: vertical; min-height: 82px; font-family: inherit; line-height: 1.5; display: block; }
 .cmd-mask { align-items: flex-start; padding-top: 12vh; }
 .cmd-palette { background: #252526; border: 1px solid #454545; border-radius: 8px; width: 90%; max-width: 640px; box-shadow: 0 12px 36px rgba(0,0,0,0.6); overflow: hidden; display: flex; flex-direction: column; }
 .cmd-input-wrap { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #333; background: #1e1e1e; }

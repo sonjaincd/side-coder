@@ -98,54 +98,53 @@ class TestTrashAndDelete(unittest.TestCase):
         self.assertIn("Write conflict", str(ctx.exception))
         self.assertTrue((docs / "new.txt").exists())
 
-    def test_mixed_patch_failure_rolls_back_deleted_directory(self):
+    def test_mixed_delete_and_modify_rejected(self):
         docs = self.root / "docs"
         docs.mkdir()
         (docs / "a.txt").write_text("keep me", encoding="utf-8")
 
-        orig_write_text = Path.write_text
+        raw_mixed = (
+            "FILE: docs\nMODE: DELETE\n"
+            "FILE: other.txt\nMODE: FULL\nhello\n"
+        )
+        with self.assertRaises(ValueError) as ctx1:
+            side_server.preview_operations(raw_mixed)
+        self.assertIn("Mixed DELETE", str(ctx1.exception))
 
-        def fail_second(path_obj, *args, **kwargs):
-            if path_obj.name == "fail.txt":
-                raise OSError("disk full")
-            return orig_write_text(path_obj, *args, **kwargs)
-
-        with patch.object(Path, "write_text", autospec=True, side_effect=fail_second):
-            with self.assertRaises(OSError):
-                side_server.backup_and_write([
-                    {"file": "docs", "mode": "DELETE", "new_content": None},
-                    {"file": "fail.txt", "mode": "FULL", "new_content": "boom"},
-                ])
-
+        with self.assertRaises(ValueError) as ctx2:
+            side_server.backup_and_write([
+                {"file": "docs", "mode": "DELETE", "new_content": None},
+                {"file": "other.txt", "mode": "FULL", "new_content": "hello"},
+            ])
+        self.assertIn("Mixed DELETE", str(ctx2.exception))
         self.assertTrue(docs.is_dir())
-        self.assertEqual((docs / "a.txt").read_text(encoding="utf-8"), "keep me")
-        self.assertFalse((self.root / "fail.txt").exists())
+        self.assertFalse((self.root / "other.txt").exists())
 
     def test_parent_child_path_conflict_rejected(self):
         docs = self.root / "docs"
         docs.mkdir()
         (docs / "a.txt").write_text("old", encoding="utf-8")
 
-        raw_del_then_add = (
+        raw_parent_then_child = (
             "FILE: docs\nMODE: DELETE\n"
-            "FILE: docs/a.txt\nMODE: FULL\nnew\n"
+            "FILE: docs/a.txt\nMODE: DELETE\n"
         )
         with self.assertRaises(ValueError) as ctx1:
-            side_server.preview_operations(raw_del_then_add)
+            side_server.preview_operations(raw_parent_then_child)
         self.assertIn("Patch path conflict", str(ctx1.exception))
 
-        raw_edit_then_del = (
-            "FILE: docs/a.txt\nMODE: FULL\nnew\n"
+        raw_child_then_parent = (
+            "FILE: docs/a.txt\nMODE: DELETE\n"
             "FILE: docs\nMODE: DELETE\n"
         )
         with self.assertRaises(ValueError) as ctx2:
-            side_server.preview_operations(raw_edit_then_del)
+            side_server.preview_operations(raw_child_then_parent)
         self.assertIn("Patch path conflict", str(ctx2.exception))
 
         with self.assertRaises(ValueError) as ctx3:
             side_server.backup_and_write([
                 {"file": "docs", "mode": "DELETE", "new_content": None},
-                {"file": "docs/a.txt", "mode": "FULL", "new_content": "new"},
+                {"file": "docs/a.txt", "mode": "DELETE", "new_content": None},
             ])
         self.assertIn("Patch path conflict", str(ctx3.exception))
 

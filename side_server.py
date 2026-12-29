@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.3.1"
+VERSION = "0.3.3"
 DEFAULT_PROJECT_VERSION = "0.1.0"
 
 IGNORE_DIRS = {
@@ -319,9 +319,11 @@ def init_project_lang_file(
 
     payload = {
         "_meta": {
-            "code": norm_code,
-            "name": clean_name,
-            "note": "Side Coder custom language pack. Translate the string values below, keep keys and {placeholders} unchanged, then refresh the page.",
+            "code": "draft",
+            "name": "Draft",
+            "target_code": norm_code,
+            "target_name": clean_name,
+            "note": "Side Coder draft language pack. Ask AI to translate the values below and update _meta.code & _meta.name to the target language, then refresh.",
         }
     }
     for k, v in messages.items():
@@ -331,8 +333,10 @@ def init_project_lang_file(
     return {
         "ok": True,
         "file": PROJECT_LANG_FILENAME,
-        "code": norm_code,
-        "name": clean_name,
+        "code": "draft",
+        "name": "Draft",
+        "target_code": norm_code,
+        "target_name": clean_name,
         "backup_dir": backup_dir,
     }
 
@@ -343,6 +347,16 @@ def promote_project_lang_to_global(delete_project_file: bool = True, overwrite: 
     if not parsed:
         raise ValueError(f"{PROJECT_LANG_FILENAME} not found or invalid JSON.")
     code = parsed["code"]
+    if code in ("draft", "custom", "project", ""):
+        raise ValueError("Language pack is still a draft. Please ask AI to translate .sidecoder-lang.json and update _meta.code first.")
+    _, builtin_bundles = _load_builtin_locales()
+    en_msgs = builtin_bundles.get("en") or {}
+    if en_msgs:
+        comparable = [k for k in parsed["messages"] if k in en_msgs]
+        if len(comparable) >= 20:
+            identical = sum(1 for k in comparable if parsed["messages"][k] == en_msgs[k])
+            if identical / len(comparable) >= 0.8:
+                raise ValueError("Language pack appears untranslated (over 80% identical to English). Please ask AI to translate .sidecoder-lang.json first.")
     if code in ("zh", "en", "auto"):
         code = f"custom-{code}"
     CUSTOM_LOCALES_DIR.mkdir(parents=True, exist_ok=True)
@@ -1294,6 +1308,12 @@ def _summarize_dir_for_delete(target: Path, rel_path: str, max_scan: int = 10000
 
 
 def _validate_operation_path_conflicts(ops: list[dict]):
+    modes = {str(op.get("mode") or "PATCH").upper() for op in ops if str(op.get("file") or "").strip()}
+    if "DELETE" in modes and len(modes) > 1:
+        raise ValueError(
+            "Mixed DELETE and modify/create operations in one patch are not allowed. "
+            "Please split DELETE operations into a separate patch."
+        )
     normalized: list[tuple[str, str]] = []
     for op in ops:
         raw_file = str(op.get("file") or "").strip()

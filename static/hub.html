@@ -529,6 +529,50 @@
       color: #9e9e9e;
       line-height: 1.5;
     }
+    .onboard-steps {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .onboard-dot {
+      height: 5px;
+      flex: 1;
+      border-radius: 3px;
+      background: #383838;
+      transition: background 0.15s;
+    }
+    .onboard-dot.active { background: #00E5FF; }
+    .onboard-dot.done { background: #0e639c; }
+    .onboard-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .onboard-desc {
+      font-size: 13px;
+      color: #cccccc;
+      line-height: 1.6;
+    }
+    .onboard-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+      color: #d4d4d4;
+      line-height: 1.55;
+    }
+    .onboard-lang-box {
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(0, 229, 255, 0.38);
+      background: rgba(0, 229, 255, 0.08);
+      font-size: 12.5px;
+      color: #d4f7ff;
+      line-height: 1.55;
+    }
   </style>
 </head>
 <body>
@@ -550,6 +594,7 @@
       <button onclick="openAddModal()" id="btn-add">+ 添加项目</button>
       <button class="secondary" onclick="refreshProjects()" id="btn-refresh">刷新</button>
       <button class="secondary" onclick="stopAllProjects()" id="btn-stop-all">全部停止</button>
+      <button class="secondary" onclick="openOnboardingModal(0)" id="btn-guide">引导</button>
       <button class="secondary" onclick="openLangModal()" id="btn-lang">EN</button>
       <button class="danger" onclick="shutdownHub()" id="btn-stop-hub" title="停止总控台"><svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>
     </div>
@@ -651,6 +696,30 @@
     </div>
   </div>
 
+  <div class="modal-mask" id="onboarding-modal">
+    <div class="modal" style="max-width:540px;">
+      <div class="modal-head">
+        <span id="onboard-modal-title">欢迎使用 Side Coder</span>
+        <button class="secondary" onclick="closeOnboardingModal(false)" id="btn-onboard-skip">跳过</button>
+      </div>
+      <div class="modal-body" id="onboard-body"></div>
+      <div id="onboard-dont-show-row" style="padding:0 16px 12px; display:none;">
+        <label class="check-row" style="font-size:12px; color:#9e9e9e;">
+          <input type="checkbox" id="cb-onboard-dont-show" />
+          <span id="lbl-onboard-dont-show">以后不再自动显示</span>
+        </label>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button class="secondary" onclick="onboardingPrev()" id="btn-onboard-prev" style="visibility:hidden;">上一步</button>
+        <div style="display:flex; gap:8px;">
+          <button class="secondary" onclick="closeOnboardingModal(false)" id="btn-onboard-later" style="display:none;">稍后再说</button>
+          <button class="secondary" onclick="onboardingOpenDemo()" id="btn-onboard-demo" style="display:none;">先体验 neon-snake</button>
+          <button onclick="onboardingNext()" id="btn-onboard-next">下一步</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="theme-popover" id="theme-popover"></div>
   <div class="toast-box" id="toast-box"></div>
 
@@ -693,6 +762,7 @@
       folder: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
       code: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
       globe: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+      guide: '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
     };
 
     const I18N = {
@@ -786,6 +856,33 @@
         langConfirmDelete: (label) => '确定删除全局语言包「' + label + '」吗？',
         langConfirmOverwrite: (label) => '全局语言包「' + label + '」已存在，是否先自动备份旧版本再覆盖导入？',
         langInvalidJson: '无效的 JSON 语言包文件',
+        guideBtn: '引导',
+        onboardModalTitle: '欢迎使用 Side Coder',
+        onboardSkip: '跳过',
+        onboardPrev: '上一步',
+        onboardNext: '下一步',
+        onboardLater: '稍后再说',
+        onboardDontShow: '以后不再自动显示',
+        onboardTryDemo: '先体验 neon-snake',
+        onboardCreateFirst: '创建我的第一个项目',
+        onboardStep1Title: '1 / 3 · 认识你的本地 AI 协作工作台',
+        onboardStep1Desc: 'Side Coder 直接利用浏览器（Chrome / Edge）原生侧边栏 AI，无需 API Key，也无需扩展插件。',
+        onboardStep1Items: [
+          '在 Hub 中统一管理多个本地项目，各自运行在独立端口。',
+          '打开任意项目后，左侧勾选代码或文档，右侧 AI 侧栏即可直接读取完整上下文。',
+          '提示：浏览器原生 AI 侧边栏需登录账号后方可使用，请使用普通窗口（无痕/隐私模式下无法呼出）。',
+        ],
+        onboardStep2Title: '2 / 3 · 核心三连：勾选 → 对话 → 预览落盘',
+        onboardStep2Desc: '所有代码修改都走标准化补丁流，你始终掌握最终确认权：',
+        onboardStep2Items: [
+          '左侧勾选需要修改的文件，在右侧直接向 AI 描述需求。',
+          '复制 AI 输出的补丁，在工作台页面按 Ctrl+V（或开启剪贴板自动感应）。',
+          '在 Diff 预览窗口确认改动后一键落盘，自动刷新。',
+        ],
+        onboardStep3Title: '3 / 3 · 放心大胆改，现在开始第一步',
+        onboardStep3Desc: '每次写入都会自动备份，随时可一键撤销；重要目录也可勾选「只读模式」防止误改。',
+        onboardStep3LangTip: (code) => `检测到你的浏览器语言为「${code}」，与当前内置语言不同。创建并进入第一个项目后，你可以花 1 分钟让 AI 帮你生成专属母语语言包，顺手完成第一次实战体验！`,
+        onboardStep3Ready: '点击下方按钮添加或新建你的第一个项目目录，马上开始协作吧。',
       },
       en: {
         addBtn: 'Add Project',
@@ -877,6 +974,33 @@
         langConfirmDelete: (label) => 'Delete global language pack "' + label + '"?',
         langConfirmOverwrite: (label) => 'Global language pack "' + label + '" already exists. Back up the existing pack and overwrite it?',
         langInvalidJson: 'Invalid JSON language pack file',
+        guideBtn: 'Guide',
+        onboardModalTitle: 'Welcome to Side Coder',
+        onboardSkip: 'Skip',
+        onboardPrev: 'Back',
+        onboardNext: 'Next',
+        onboardLater: 'Later',
+        onboardDontShow: 'Don\'t show automatically again',
+        onboardTryDemo: 'Try neon-snake',
+        onboardCreateFirst: 'Create My First Project',
+        onboardStep1Title: '1 / 3 · Meet Your Local AI Workbench',
+        onboardStep1Desc: 'Side Coder works directly with your browser\'s (Chrome / Edge) native AI sidebar—no API keys or extensions required.',
+        onboardStep1Items: [
+          'Manage multiple local projects from this Hub, each on its own dedicated port.',
+          'Check files on the left so the AI sidebar can read exact context on the right.',
+          'Note: The browser\'s native AI sidebar requires signing in—please use a regular window rather than Incognito/InPrivate mode.',
+        ],
+        onboardStep2Title: '2 / 3 · Core Loop: Select → Chat → Preview & Apply',
+        onboardStep2Desc: 'Every edit flows through structured patches so you stay in full control:',
+        onboardStep2Items: [
+          'Select target files on the left and describe what you want to the AI.',
+          'Copy the AI patch and press Ctrl+V on the workbench (or enable clipboard auto-sensing).',
+          'Review the visual Diff and apply safely with one click.',
+        ],
+        onboardStep3Title: '3 / 3 · Safe by Default — Start Your First Step',
+        onboardStep3Desc: 'Every write is auto-backed up for 1-click Undo, and you can enable Read-only mode to protect reference folders.',
+        onboardStep3LangTip: (code) => `Detected browser language "${code}", which differs from the built-in languages. After creating and opening your first project, you can spend 1 minute letting AI generate your native language pack as your very first hands-on task!`,
+        onboardStep3Ready: 'Click below to add or create your first project directory and jump right in.',
       }
     };
 
@@ -928,9 +1052,14 @@
       document.getElementById('btn-add').innerHTML = ICONS.plus + '<span>' + escapeHtml(t('addBtn')) + '</span>';
       document.getElementById('btn-refresh').innerHTML = ICONS.refresh + '<span>' + escapeHtml(t('refreshBtn')) + '</span>';
       document.getElementById('btn-stop-all').innerHTML = ICONS.stop + '<span>' + escapeHtml(t('stopAllBtn')) + '</span>';
+      const guideBtn = document.getElementById('btn-guide');
+      if (guideBtn) guideBtn.innerHTML = ICONS.guide + '<span>' + escapeHtml(t('guideBtn')) + '</span>';
       const langBtn = document.getElementById('btn-lang');
       langBtn.innerHTML = ICONS.globe + '<span>' + escapeHtml(getActiveLangBtnLabel()) + '</span>';
       langBtn.title = t('langModalTitle');
+      if (document.getElementById('onboarding-modal')?.classList.contains('open')) {
+        renderOnboardingStep();
+      }
       document.getElementById('modal-title').textContent = editingProject ? t('editModalTitle') : t('modalTitle');
       document.getElementById('btn-browse').innerHTML = ICONS.folder + '<span>' + escapeHtml(t('browseBtn')) + '</span>';
       document.getElementById('btn-modal-close').textContent = t('close');
@@ -1122,7 +1251,12 @@
     }
 
     function syncHubUiLangFromSaved(code) {
-      savedHubLang = String(code || 'auto').trim().toLowerCase() || 'auto';
+      let norm = String(code || 'auto').trim().toLowerCase() || 'auto';
+      const valid = new Set(['auto', ...builtinLocales.map(i => i.code), ...globalLocales.map(i => i.code)]);
+      if (!valid.has(norm)) {
+        norm = 'auto';
+      }
+      savedHubLang = norm;
       if (savedHubLang === 'zh' || savedHubLang === 'en') {
         lang = savedHubLang;
         localStorage.setItem('sidecoder_lang', lang);
@@ -1789,7 +1923,118 @@
       showHubStoppedState();
     }
 
+    let onboardingStep = 0;
+
+    function detectNonBuiltinBrowserLang() {
+      const raw = String(navigator.language || (navigator.languages && navigator.languages[0]) || '').trim();
+      if (!raw) return null;
+      const base = raw.toLowerCase().split(/[-_]/)[0];
+      if (!base || base === 'zh' || base === 'en') return null;
+      if (globalLocales.some(item => item.code === base || item.code === raw.toLowerCase())) return null;
+      return { code: raw, base };
+    }
+
+    function openOnboardingModal(step = 0) {
+      onboardingStep = Math.max(0, Math.min(2, Number(step) || 0));
+      const cb = document.getElementById('cb-onboard-dont-show');
+      if (cb) {
+        try { cb.checked = Boolean(localStorage.getItem('sidecoder_onboarding_done')); } catch (e) { cb.checked = false; }
+      }
+      renderOnboardingStep();
+      document.getElementById('onboarding-modal').classList.add('open');
+    }
+
+    function closeOnboardingModal(forceDone = false) {
+      const cb = document.getElementById('cb-onboard-dont-show');
+      const shouldMarkDone = Boolean(forceDone || (cb && cb.checked));
+      try {
+        if (shouldMarkDone) localStorage.setItem('sidecoder_onboarding_done', '1');
+        else localStorage.removeItem('sidecoder_onboarding_done');
+      } catch (e) {}
+      document.getElementById('onboarding-modal').classList.remove('open');
+    }
+
+    function renderOnboardingStep() {
+      document.getElementById('onboard-modal-title').textContent = t('onboardModalTitle');
+      document.getElementById('btn-onboard-skip').textContent = t('onboardSkip');
+      const dontShowLbl = document.getElementById('lbl-onboard-dont-show');
+      if (dontShowLbl) dontShowLbl.textContent = t('onboardDontShow');
+      const dontShowRow = document.getElementById('onboard-dont-show-row');
+      if (dontShowRow) dontShowRow.style.display = onboardingStep === 2 ? '' : 'none';
+      const prevBtn = document.getElementById('btn-onboard-prev');
+      const nextBtn = document.getElementById('btn-onboard-next');
+      const laterBtn = document.getElementById('btn-onboard-later');
+      const demoBtn = document.getElementById('btn-onboard-demo');
+      prevBtn.textContent = t('onboardPrev');
+      laterBtn.textContent = t('onboardLater');
+      if (demoBtn) demoBtn.textContent = t('onboardTryDemo');
+      prevBtn.style.visibility = onboardingStep > 0 ? 'visible' : 'hidden';
+      laterBtn.style.display = onboardingStep === 2 ? '' : 'none';
+      if (demoBtn) demoBtn.style.display = (onboardingStep === 2 && projects.some(p => p.name === 'neon-snake')) ? '' : 'none';
+      nextBtn.textContent = onboardingStep === 2 ? t('onboardCreateFirst') : t('onboardNext');
+
+      const dotsHtml = [0, 1, 2].map(i => {
+        const cls = i === onboardingStep ? 'active' : (i < onboardingStep ? 'done' : '');
+        return '<div class="onboard-dot ' + cls + '"></div>';
+      }).join('');
+
+      let contentHtml = '';
+      if (onboardingStep === 0) {
+        const items = (t('onboardStep1Items') || []).map(s => '<li>' + escapeHtml(s) + '</li>').join('');
+        contentHtml =
+          '<div class="onboard-title">' + escapeHtml(t('onboardStep1Title')) + '</div>' +
+          '<div class="onboard-desc">' + escapeHtml(t('onboardStep1Desc')) + '</div>' +
+          '<ul class="onboard-list">' + items + '</ul>';
+      } else if (onboardingStep === 1) {
+        const items = (t('onboardStep2Items') || []).map(s => '<li>' + escapeHtml(s) + '</li>').join('');
+        contentHtml =
+          '<div class="onboard-title">' + escapeHtml(t('onboardStep2Title')) + '</div>' +
+          '<div class="onboard-desc">' + escapeHtml(t('onboardStep2Desc')) + '</div>' +
+          '<ul class="onboard-list">' + items + '</ul>';
+      } else {
+        const nonBuiltin = detectNonBuiltinBrowserLang();
+        const langTipHtml = nonBuiltin
+          ? '<div class="onboard-lang-box">' + escapeHtml(t('onboardStep3LangTip', nonBuiltin.code)) + '</div>'
+          : '';
+        contentHtml =
+          '<div class="onboard-title">' + escapeHtml(t('onboardStep3Title')) + '</div>' +
+          '<div class="onboard-desc">' + escapeHtml(t('onboardStep3Desc')) + '</div>' +
+          langTipHtml +
+          '<div class="onboard-desc">' + escapeHtml(t('onboardStep3Ready')) + '</div>';
+      }
+
+      document.getElementById('onboard-body').innerHTML =
+        '<div class="onboard-steps">' + dotsHtml + '</div>' + contentHtml;
+    }
+
+    function onboardingPrev() {
+      if (onboardingStep > 0) {
+        onboardingStep -= 1;
+        renderOnboardingStep();
+      }
+    }
+
+    function onboardingOpenDemo() {
+      closeOnboardingModal(true);
+      openProjectCode('neon-snake');
+    }
+
+    function onboardingNext() {
+      if (onboardingStep < 2) {
+        onboardingStep += 1;
+        renderOnboardingStep();
+        return;
+      }
+      closeOnboardingModal(true);
+      openAddModal();
+    }
+
+    function isFreshHubInstall() {
+      return projects.length === 0 || (projects.length === 1 && projects[0].name === 'neon-snake');
+    }
+
     async function init() {
+      syncHubUiLangFromSaved(savedHubLang);
       applyText();
       try {
         const res = await fetch('/api/hub/meta');
@@ -1813,6 +2058,9 @@
         }
       } catch (e) {}
       await refreshProjects();
+      if (!localStorage.getItem('sidecoder_onboarding_done') && isFreshHubInstall()) {
+        openOnboardingModal(0);
+      }
       pollTimer = setInterval(() => {
         if (!document.hidden && !hubStopped) refreshProjects();
       }, 5000);

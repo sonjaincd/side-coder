@@ -182,7 +182,7 @@
     <div class="modal-body">
       <div id="git-meta" class="git-meta" data-i18n="gitLoading">正在读取 Git 状态...</div>
       <div id="git-status-box" class="git-status-box"></div>
-      <input type="text" id="git-msg-input" class="git-input" data-i18n-placeholder="gitPlaceholder" placeholder="输入提交说明（Commit Message），例如：feat: 优化工具栏样式" />
+      <textarea id="git-msg-input" class="git-input git-msg-textarea" rows="4" data-i18n-placeholder="gitPlaceholder" placeholder="输入提交说明（Commit Message），例如：feat: 优化工具栏样式"></textarea>
     </div>
     <div class="modal-foot">
       <button class="secondary" data-i18n="btnCancel" onclick="closeModal('git-modal')">取消</button>
@@ -312,6 +312,18 @@
             </label>
           </div>
         </div>
+        <div class="settings-row">
+          <div class="settings-info">
+            <div class="settings-label" data-i18n="settingsSkipDeleteLabel">AI 删除文件免确认</div>
+            <div class="settings-desc" data-i18n="settingsSkipDeleteDesc">开启后，AI 发起的纯删除补丁将直接移入回收站，不再弹出确认框</div>
+          </div>
+          <div class="settings-control">
+            <label class="status-switch">
+              <input type="checkbox" id="set-skip-delete-confirm" onchange="onSettingsSkipDeleteChange(this.checked)">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+          </div>
+        </div>
         <div class="settings-row settings-row-col">
           <div class="settings-row-top">
             <div class="settings-info">
@@ -400,6 +412,57 @@
       <input type="text" id="cmd-input" class="cmd-input" data-i18n-placeholder="cmdPlaceholder" placeholder="输入命令，如 /list、/help、/select static/（Enter 执行，Esc 关闭）" autocomplete="off" />
     </div>
     <div id="cmd-output" class="cmd-output"></div>
+  </div>
+</div>
+
+<!-- 浏览器语言不符提示弹窗 -->
+<div class="modal-mask" id="lang-trial-modal">
+  <div class="modal" style="max-width:560px;">
+    <div class="modal-head">
+      <span id="lang-trial-title" data-i18n="langTrialModalTitle">未内置当前浏览器语言包</span>
+    </div>
+    <div class="modal-body" id="lang-trial-step-ask" style="display:flex; flex-direction:column; gap:10px; line-height:1.6;">
+      <div id="lang-trial-desc" style="font-size:13px;"></div>
+      <div id="lang-trial-sub" class="muted" style="font-size:12px;"></div>
+    </div>
+    <div class="modal-body" id="lang-trial-step-prompt" style="display:none; flex-direction:column; gap:10px;">
+      <div id="lang-trial-prompt-hint" style="font-size:13px; line-height:1.5;"></div>
+      <textarea id="lang-trial-prompt-text" class="git-input" rows="7" readonly style="resize:vertical; font-family:Consolas,monospace; font-size:12px; line-height:1.5;"></textarea>
+    </div>
+    <div class="modal-foot" id="lang-trial-foot-ask" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+      <button type="button" class="secondary" id="btn-lang-trial-never" onclick="dismissLangTrialModal('all')" data-i18n="langTrialDismissAllBtn">以后所有项目都不再提示</button>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="secondary" id="btn-lang-trial-project" onclick="dismissLangTrialModal('project')" data-i18n="langTrialDismissProjectBtn">不用了（仅本项目）</button>
+        <button type="button" id="btn-lang-trial-create" onclick="acceptLangTrialModal()">创建语言包</button>
+      </div>
+    </div>
+    <div class="modal-foot" id="lang-trial-foot-prompt" style="display:none; justify-content:flex-end; gap:8px;">
+      <button type="button" class="secondary" onclick="closeModal('lang-trial-modal')" data-i18n="btnClose">关闭</button>
+      <button type="button" id="btn-lang-trial-copy" onclick="copyLangTrialPromptAndClose()" data-i18n="langTrialCopyCloseBtn">复制提示词并关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- AI 删除文件轻量确认弹窗 -->
+<div class="modal-mask" id="delete-confirm-modal">
+  <div class="modal" style="max-width:500px;">
+    <div class="modal-head">
+      <span data-i18n="deleteModalTitle">AI 请求删除文件</span>
+      <button type="button" class="secondary" data-i18n="btnClose" onclick="closeModal('delete-confirm-modal')">关闭</button>
+    </div>
+    <div class="modal-body" style="display:flex; flex-direction:column; gap:10px; line-height:1.5;">
+      <div id="delete-confirm-desc" style="font-size:13px;"></div>
+      <div id="delete-confirm-list" style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto;"></div>
+      <div class="muted" style="font-size:12px;" data-i18n="deleteModalTrashNote">删除的文件会先备份并移入回收站，可随时通过「撤销」或 /trash 恢复。</div>
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; margin-top:2px; user-select:none;">
+        <input type="checkbox" id="delete-skip-confirm-cb" />
+        <span data-i18n="deleteModalSkipConfirm">以后纯删除操作不再提示，直接移入回收站</span>
+      </label>
+    </div>
+    <div class="modal-foot" style="justify-content:flex-end; gap:8px;">
+      <button type="button" class="secondary" data-i18n="btnCancel" onclick="closeModal('delete-confirm-modal')">取消</button>
+      <button type="button" class="danger" id="btn-delete-confirm-apply" data-i18n="deleteModalConfirmBtn" onclick="confirmDeleteChanges()">确认移入回收站</button>
+    </div>
   </div>
 </div>
 
