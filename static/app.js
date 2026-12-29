@@ -9,6 +9,8 @@ let readingModeFiles = new Set();
 const editDrafts = new Map();
 let pendingChanges = [];
 let pendingPatchProject = "";
+let pendingDeleteChanges = [];
+let pendingDeleteProject = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
 const MARKDOWN_EXTS = ['.md', '.markdown'];
 const BINARY_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
@@ -55,6 +57,7 @@ let metaInfo = {
   theme: "",
   depth: "light",
   lang: "auto",
+  lang_trial_dismissed: false,
   custom_ai_rules_global: "",
   custom_ai_rules_project: "",
   auto_test_enabled: false,
@@ -579,6 +582,7 @@ function getLangTrialProjectDismissKey() {
 function detectUnsupportedBrowserLang() {
   const state = typeof getI18nState === 'function' ? getI18nState() : {};
   if (state.source !== 'builtin') return null;
+  if (metaInfo && metaInfo.lang_trial_dismissed) return null;
   try {
     if (localStorage.getItem(LANG_TRIAL_DISMISS_KEY) === '1') return null;
     if (localStorage.getItem(getLangTrialProjectDismissKey()) === '1') return null;
@@ -664,7 +668,13 @@ function openLangTrialModal(detected) {
 function dismissLangTrialModal(scope) {
   try {
     if (scope === 'all') {
+      metaInfo.lang_trial_dismissed = true;
       localStorage.setItem(LANG_TRIAL_DISMISS_KEY, '1');
+      fetch('/api/lang/dismiss-trial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dismissed: true }),
+      }).catch(() => {});
     } else {
       localStorage.setItem(getLangTrialProjectDismissKey(), '1');
     }
@@ -1078,13 +1088,17 @@ function saveReadingModeFiles() {
 }
 
 function updateAutoTestBtn() {
-  const enabled = Boolean(metaInfo.auto_test_enabled && metaInfo.auto_test_cmd);
+  const cmd = (metaInfo.auto_test_cmd || '').trim();
+  const hasCmd = Boolean(cmd);
+  const enabled = Boolean(metaInfo.auto_test_enabled && hasCmd);
+  const wrap = document.getElementById('diff-auto-test-wrap');
+  if (wrap) wrap.style.display = hasCmd ? 'flex' : 'none';
   const cb = document.getElementById('diff-auto-test-cb');
   if (cb) cb.checked = enabled;
   const cmdEl = document.getElementById('diff-auto-test-cmd');
   if (cmdEl) {
-    cmdEl.textContent = metaInfo.auto_test_cmd ? `(${metaInfo.auto_test_cmd})` : t('noTestCmd');
-    cmdEl.title = metaInfo.auto_test_cmd || '';
+    cmdEl.textContent = hasCmd ? `(${cmd})` : t('noTestCmd');
+    cmdEl.title = cmd;
   }
 }
 
@@ -1176,7 +1190,7 @@ async function saveAutoTestConfig(enabled, command) {
 }
 
 async function configureAutoTest(enableAfter = true) {
-  const defaultCmd = metaInfo.auto_test_cmd || lastRunCommand || 'python -m unittest discover -s tests -v';
+  const defaultCmd = metaInfo.auto_test_cmd || lastRunCommand || '';
   const input = prompt(t('autoTestPrompt'), defaultCmd);
   if (input === null) return;
   const cmd = input.trim();
@@ -2172,6 +2186,15 @@ function openPasteModal() {
 function closeModal(id) {
   document.getElementById(id).classList.remove('open');
   if (id === 'dev-modal') stopDevLogPolling();
+  if (id === 'diff-modal') {
+    pendingChanges = [];
+    pendingPatchProject = "";
+    window.__DIFF_APPLY_BLOCKED__ = true;
+  }
+  if (id === 'delete-confirm-modal') {
+    pendingDeleteChanges = [];
+    pendingDeleteProject = "";
+  }
 }
 
 function showLoading(text) {
@@ -2211,9 +2234,13 @@ async function previewPatchText(rawText) {
   } finally {
     hideLoading();
   }
+  closeModal('diff-modal');
+  closeModal('delete-confirm-modal');
   const body = document.getElementById('diff-body');
   pendingChanges = [];
   pendingPatchProject = data.declared_project || "";
+  pendingDeleteChanges = [];
+  pendingDeleteProject = "";
 
   if (data.error) {
     window.__LAST_PATCH_FIX_PROMPT__ = t('patchParseFixPrompt', { err: data.error });
@@ -2243,28 +2270,31 @@ async function previewPatchText(rawText) {
     data.items.every(item => item.ok && item.mode === 'DELETE');
 
   if (isPureDeletePatch) {
-    pendingChanges = data.items.map(item => ({
+    const deleteList = data.items.map(item => ({
       file: item.file,
       mode: 'DELETE',
       new_content: null,
       base_hash: item.base_hash,
     }));
+    const deleteProject = data.declared_project || "";
     if (isSkipDeleteConfirmEnabled()) {
-      await applyChanges();
+      await applyChanges(deleteList, deleteProject);
       return;
     }
+    pendingDeleteChanges = deleteList;
+    pendingDeleteProject = deleteProject;
     const descEl = document.getElementById('delete-confirm-desc');
     const listEl = document.getElementById('delete-confirm-list');
     const skipCb = document.getElementById('delete-skip-confirm-cb');
     if (descEl) {
       const fallback = getLang() === 'zh'
-        ? `AI 试图删除以下 ${pendingChanges.length} 个文件，确认移入回收站吗？`
-        : `AI wants to delete ${pendingChanges.length} file(s). Move them to Trash?`;
-      const translated = t('deleteModalDesc', { count: pendingChanges.length });
+        ? `AI 试图删除以下 ${pendingDeleteChanges.length} 个文件，确认移入回收站吗？`
+        : `AI wants to delete ${pendingDeleteChanges.length} file(s). Move them to Trash?`;
+      const translated = t('deleteModalDesc', { count: pendingDeleteChanges.length });
       descEl.textContent = translated === 'deleteModalDesc' ? fallback : translated;
     }
     if (listEl) {
-      listEl.innerHTML = pendingChanges.map(ch =>
+      listEl.innerHTML = pendingDeleteChanges.map(ch =>
         `<div style="padding:6px 10px; border-radius:4px; background:rgba(244,135,113,0.1); border:1px solid rgba(244,135,113,0.35); font-family:Consolas,monospace; font-size:12px; word-break:break-all;">${escapeHtml(ch.file)}</div>`
       ).join('');
     }
@@ -2454,16 +2484,33 @@ async function copyPatchFixPrompt() {
 }
 
 async function confirmDeleteChanges() {
+  const modal = document.getElementById('delete-confirm-modal');
+  if (!modal || !modal.classList.contains('open')) return;
+  const changesToDelete = [...pendingDeleteChanges];
+  const projectToDelete = pendingDeleteProject;
+  if (!changesToDelete.length || !changesToDelete.every(ch => ch && ch.mode === 'DELETE')) {
+    closeModal('delete-confirm-modal');
+    return;
+  }
   const skipCb = document.getElementById('delete-skip-confirm-cb');
   if (skipCb && skipCb.checked) {
     setSkipDeleteConfirmEnabled(true);
   }
   closeModal('delete-confirm-modal');
-  await applyChanges();
+  await applyChanges(changesToDelete, projectToDelete);
 }
 
-async function applyChanges() {
-  if (!pendingChanges.length) return;
+async function applyChanges(changesOverride = null, projectOverride = null) {
+  const isOverride = Array.isArray(changesOverride);
+  if (!isOverride) {
+    const diffModal = document.getElementById('diff-modal');
+    const applyBtn = document.getElementById('apply-btn');
+    if (!diffModal || !diffModal.classList.contains('open')) return;
+    if (window.__DIFF_APPLY_BLOCKED__ || (applyBtn && applyBtn.disabled)) return;
+  }
+  const changesToApply = isOverride ? changesOverride : [...pendingChanges];
+  const projectToApply = isOverride ? (projectOverride || '') : pendingPatchProject;
+  if (!changesToApply.length) return;
   if (autoTestSaving) {
     showToast(t('autoTestSavingWait'), 'warn');
     return;
@@ -2474,7 +2521,7 @@ async function applyChanges() {
     const res = await fetch('/api/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project: pendingPatchProject, changes: pendingChanges })
+      body: JSON.stringify({ project: projectToApply, changes: changesToApply })
     });
     data = await res.json();
   } catch (e) {
@@ -2505,16 +2552,38 @@ async function applyChanges() {
   const changedFiles = [...(data.written || []), ...deletedList];
   const updatedProjectLang = (data.written || []).some(f => normalizePatchFilePath(f) === '.sidecoder-lang.json');
   showToast(t('applyDoneToast', { summary: summaryParts.join(', ') || t('summaryNoChange'), backup: data.backup_dir }), 'success', runAction);
-  closeModal('diff-modal');
+  if (!isOverride) {
+    closeModal('diff-modal');
+  }
   if (updatedProjectLang) {
-    showToast(
-      getLang() === 'zh'
-        ? '项目语言包已更新，正在自动刷新页面以生效…'
-        : 'Language pack updated. Reloading page to apply…',
-      'info'
-    );
-    setTimeout(() => location.reload(), 900);
-    return;
+    if (getUnsavedFiles().length > 0) {
+      showToast(
+        getLang() === 'zh'
+          ? '项目语言包已更新，检测到未保存的编辑草稿，请保存当前编辑后刷新页面以生效。'
+          : 'Language pack updated. Please save your unsaved edits and reload the page to apply.',
+        'warn'
+      );
+    } else {
+      showToast(
+        getLang() === 'zh'
+          ? '项目语言包已更新，正在自动刷新页面以生效…'
+          : 'Language pack updated. Reloading page to apply…',
+        'info'
+      );
+      setTimeout(() => {
+        if (getUnsavedFiles().length > 0) {
+          showToast(
+            getLang() === 'zh'
+              ? '项目语言包已更新，检测到未保存的编辑草稿，请保存当前编辑后刷新页面以生效。'
+              : 'Language pack updated. Please save your unsaved edits and reload the page to apply.',
+            'warn'
+          );
+          return;
+        }
+        location.reload();
+      }, 900);
+      return;
+    }
   }
   await refreshFiles();
   triggerAutoRestartIfEnabled();
@@ -3123,8 +3192,8 @@ document.addEventListener('paste', (e) => {
   if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) {
     return;
   }
-  const pasteModal = document.getElementById('paste-modal');
-  if (pasteModal && pasteModal.classList.contains('open')) {
+  const blockingModalIds = ['paste-modal', 'diff-modal', 'delete-confirm-modal'];
+  if (blockingModalIds.some(id => document.getElementById(id)?.classList.contains('open'))) {
     return;
   }
   const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
@@ -4173,7 +4242,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const loadingMask = document.getElementById('loading-mask');
     if (loadingMask && loadingMask.classList.contains('open')) return;
-    document.querySelectorAll('.modal-mask.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('.modal-mask.open').forEach(m => {
+      if (m.id) closeModal(m.id);
+      else m.classList.remove('open');
+    });
     stopDevLogPolling();
     return;
   }

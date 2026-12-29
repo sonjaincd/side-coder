@@ -142,7 +142,7 @@
     </div>
     <div class="modal-body" id="diff-body"></div>
     <div class="modal-foot" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+      <div id="diff-auto-test-wrap" style="display:none; align-items:center; gap:6px; flex-wrap:wrap;">
         <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; user-select:none;">
           <input type="checkbox" id="diff-auto-test-cb" onchange="onDiffAutoTestToggle(this.checked)" />
           <span data-i18n="diffRunTest">应用后运行测试</span>
@@ -150,7 +150,7 @@
         <span class="muted" id="diff-auto-test-cmd" style="font-size:12px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
         <button class="secondary" style="padding:3px 6px; font-size:12px; display:inline-flex; align-items:center;" data-i18n-title="tipEditTestCmd" title="修改测试命令" onclick="configureAutoTest(true)"><svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; margin-left:auto;">
         <button class="secondary" data-i18n="btnCancel" onclick="closeModal('diff-modal')">取消</button>
         <button id="apply-btn" data-i18n="diffApply" onclick="applyChanges()">确认应用并写入硬盘</button>
       </div>
@@ -193,7 +193,7 @@
 </div>
 
 <!-- 常驻服务管理弹窗 -->
-<div class="modal-mask" id="dev-modal" onclick="if (event.target === this) closeModal('dev-modal')">
+<div class="modal-mask" id="dev-modal">
   <div class="modal" style="max-width:740px;">
     <div class="modal-head">
       <div style="display:flex; align-items:center; gap:10px;">
@@ -251,7 +251,7 @@
 </div>
 
 <!-- 设置弹窗 -->
-<div class="modal-mask" id="settings-modal" onclick="if (event.target === this) closeModal('settings-modal')">
+<div class="modal-mask" id="settings-modal">
   <div class="modal" style="max-width:540px;">
     <div class="modal-head">
       <span style="display:inline-flex; align-items:center; gap:6px;"><svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span data-i18n="settingsTitle">设置</span></span>
@@ -335,7 +335,7 @@
             </label>
           </div>
           <div class="settings-inline-form">
-            <input type="text" id="set-autotest-cmd" class="git-input" data-i18n-placeholder="settingsAutoTestPlaceholder" placeholder="例如：python -m unittest discover -s tests -v" onkeydown="if(event.key==='Enter') onSettingsAutoTestSave(false)">
+            <input type="text" id="set-autotest-cmd" class="git-input" data-i18n-placeholder="settingsAutoTestPlaceholder" placeholder="例如：pytest / npm test / cargo test（留空则隐藏）" onkeydown="if(event.key==='Enter') onSettingsAutoTestSave(false)">
             <button type="button" class="secondary" onclick="onSettingsAutoTestSave(false)" data-i18n="devBtnSaveCfg">保存配置</button>
           </div>
         </div>
@@ -360,7 +360,7 @@
 </div>
 
 <!-- 自定义 AI 交流设定弹窗 -->
-<div class="modal-mask" id="custom-rules-modal" onclick="if (event.target === this) closeModal('custom-rules-modal')">
+<div class="modal-mask" id="custom-rules-modal">
   <div class="modal" style="max-width:600px;">
     <div class="modal-head">
       <span data-i18n="settingsSecCustomRules">自定义 AI 交流设定</span>

@@ -124,6 +124,7 @@ def load_hub_settings() -> dict:
         "default_tab": "projects",
         "lang": "auto",
         "custom_ai_rules": "",
+        "lang_trial_dismissed": False,
     }
     if not HUB_SETTINGS_PATH.exists():
         return defaults
@@ -2633,6 +2634,7 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 "theme": theme_info["theme"],
                 "depth": theme_info["depth"],
                 "lang": str(hub_settings.get("lang", "auto") or "auto"),
+                "lang_trial_dismissed": bool(hub_settings.get("lang_trial_dismissed", False)),
                 "custom_ai_rules_global": str(hub_settings.get("custom_ai_rules", "") or ""),
                 "custom_ai_rules_project": str(cfg.get("custom_ai_rules", "") or ""),
                 "auto_test_enabled": bool(cfg.get("auto_test_enabled", False)),
@@ -2868,6 +2870,11 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                     raw_lang = "auto"
                 settings = save_hub_settings({"lang": raw_lang})
                 self._send_json({"ok": True, "lang": settings.get("lang", "auto")})
+                return
+            if parsed.path == "/api/lang/dismiss-trial":
+                dismissed = bool(payload.get("dismissed", True))
+                settings = save_hub_settings({"lang_trial_dismissed": dismissed})
+                self._send_json({"ok": True, "lang_trial_dismissed": bool(settings.get("lang_trial_dismissed", False))})
                 return
             if parsed.path == "/api/custom-rules":
                 scope = str(payload.get("scope", "project") or "project").strip().lower()
