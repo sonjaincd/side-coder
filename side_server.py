@@ -742,9 +742,10 @@ IMAGE_LIST_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"}
 MAX_IMAGE_LIST_SIZE = 20 * 1024 * 1024
 
 
-def list_project_entries() -> tuple[list[str], list[str]]:
+def list_project_entries_with_mtime() -> tuple[list[str], list[str], dict[str, float]]:
     files = []
     dirs = []
+    mtimes: dict[str, float] = {}
     scoped_cache: dict[Path, list[tuple[Path, list[tuple[str, bool]]]]] = {}
     for dirpath, dirnames, filenames in os.walk(ROOT_DIR):
         cur_dir = Path(dirpath)
@@ -757,7 +758,12 @@ def list_project_entries() -> tuple[list[str], list[str]]:
             if is_ignored_in_scopes(full_dir, dname, True, cur_scopes):
                 continue
             kept_dirs.append(dname)
-            dirs.append(full_dir.relative_to(ROOT_DIR).as_posix())
+            rel_dir = full_dir.relative_to(ROOT_DIR).as_posix()
+            dirs.append(rel_dir)
+            try:
+                mtimes[rel_dir] = full_dir.stat().st_mtime
+            except OSError:
+                pass
         dirnames[:] = kept_dirs
         for fname in sorted(filenames):
             if fname in IGNORE_FILES or is_sensitive_file(fname):
@@ -767,11 +773,19 @@ def list_project_entries() -> tuple[list[str], list[str]]:
                 continue
             size_limit = MAX_IMAGE_LIST_SIZE if full.suffix.lower() in IMAGE_LIST_SUFFIXES else MAX_FILE_SIZE
             try:
-                if full.stat().st_size > size_limit:
+                st = full.stat()
+                if st.st_size > size_limit:
                     continue
             except OSError:
                 continue
-            files.append(full.relative_to(ROOT_DIR).as_posix())
+            rel_file = full.relative_to(ROOT_DIR).as_posix()
+            files.append(rel_file)
+            mtimes[rel_file] = st.st_mtime
+    return files, dirs, mtimes
+
+
+def list_project_entries() -> tuple[list[str], list[str]]:
+    files, dirs, _ = list_project_entries_with_mtime()
     return files, dirs
 
 
@@ -2648,8 +2662,8 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/files":
-            files, dirs = list_project_entries()
-            self._send_json({"files": files, "dirs": dirs})
+            files, dirs, mtimes = list_project_entries_with_mtime()
+            self._send_json({"files": files, "dirs": dirs, "mtimes": mtimes})
             return
         if parsed.path == "/api/trash":
             self._send_json({"items": list_trash_items()})

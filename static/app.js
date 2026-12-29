@@ -1,5 +1,8 @@
 let allFiles = [];
 let allDirs = [];
+let allFileMtimes = {};
+const FILE_SORT_STORAGE_KEY = 'code_desk_file_sort';
+let fileSortMode = 'name';
 let selectedFiles = [];
 let prevSelectedCount = 0;
 let collapsedDirs = new Set();
@@ -134,6 +137,7 @@ async function syncProjectThemeFromMeta() {
     }
     if (getLang() !== prevLang) {
       applyI18n();
+      updateFileSortBtn();
       updateProjectVersionBadge();
       applyReadOnlyUi();
       updateAutoTestBtn();
@@ -173,6 +177,7 @@ async function init() {
   initCodeFontSize();
   applyProjectTheme();
   applyI18n();
+  initFileSortMode();
   updateProjectVersionBadge();
   applyReadOnlyUi();
   initAsideResizer();
@@ -898,6 +903,7 @@ async function onSettingsLangChange(target) {
   }
   if (prevLang !== next || saveVal === 'auto') {
     applyI18n();
+    updateFileSortBtn();
     applyColorMode(document.body.classList.contains('theme-light') ? 'light' : 'dark');
     updateProjectVersionBadge();
     applyReadOnlyUi();
@@ -1416,12 +1422,51 @@ async function copyProjectTree() {
   }
 }
 
+function initFileSortMode() {
+  try {
+    const saved = localStorage.getItem(FILE_SORT_STORAGE_KEY);
+    if (saved === 'mtime' || saved === 'name') fileSortMode = saved;
+  } catch (e) {}
+  updateFileSortBtn();
+}
+
+const SORT_NAME_ICON_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4-4 4 4"/><path d="M7 4v16"/><path d="M11 12h4"/><path d="M11 16h7"/><path d="M11 20h10"/></svg>';
+const SORT_MTIME_ICON_SVG = '<svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+
+function updateFileSortBtn() {
+  const btn = document.getElementById('aside-sort-btn');
+  if (!btn) return;
+  const isMtime = fileSortMode === 'mtime';
+  btn.innerHTML = isMtime ? SORT_MTIME_ICON_SVG : SORT_NAME_ICON_SVG;
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  btn.title = isMtime
+    ? (isEn ? 'Sorting by recently modified (click to sort by name)' : '当前：按最近修改排序（点击切回按名称）')
+    : (isEn ? 'Sorting by name A-Z (click to sort by recently modified)' : '当前：按名称排序（点击切换按最近修改）');
+}
+
+function toggleFileSortMode() {
+  fileSortMode = fileSortMode === 'mtime' ? 'name' : 'mtime';
+  try {
+    localStorage.setItem(FILE_SORT_STORAGE_KEY, fileSortMode);
+  } catch (e) {}
+  updateFileSortBtn();
+  renderFileList();
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  showToast(
+    fileSortMode === 'mtime'
+      ? (isEn ? 'File tree sorted by recently modified' : '目录树已切换为：按最近修改排序')
+      : (isEn ? 'File tree sorted by name (A-Z)' : '目录树已切换为：按名称排序'),
+    'info'
+  );
+}
+
 async function refreshFiles() {
   syncProjectThemeFromMeta();
   const res = await fetch('/api/files');
   const data = await res.json();
   allFiles = data.files || [];
   allDirs = data.dirs || [];
+  allFileMtimes = data.mtimes || {};
   if (!initialCollapseApplied) {
     initialCollapseApplied = true;
     if (allFiles.length > 100) {
@@ -1550,34 +1595,47 @@ function getFileIcon(filename) {
 }
 
 function buildFileTree(files, dirs) {
-  const root = { dirs: {}, files: [] };
+  const root = { dirs: {}, files: [], mtime: 0 };
   for (const d of dirs) {
     const parts = d.split('/');
     let node = root;
+    let curPath = '';
     for (const dirName of parts) {
+      curPath = curPath ? `${curPath}/${dirName}` : dirName;
       if (!node.dirs[dirName]) {
-        node.dirs[dirName] = { dirs: {}, files: [] };
+        node.dirs[dirName] = { dirs: {}, files: [], mtime: Number(allFileMtimes[curPath] || 0) };
       }
       node = node.dirs[dirName];
     }
   }
   for (const f of files) {
     const parts = f.split('/');
+    const fm = Number(allFileMtimes[f] || 0);
     let node = root;
+    if (fm > node.mtime) node.mtime = fm;
+    let curPath = '';
     for (let i = 0; i < parts.length - 1; i++) {
       const dirName = parts[i];
+      curPath = curPath ? `${curPath}/${dirName}` : dirName;
       if (!node.dirs[dirName]) {
-        node.dirs[dirName] = { dirs: {}, files: [] };
+        node.dirs[dirName] = { dirs: {}, files: [], mtime: Number(allFileMtimes[curPath] || 0) };
       }
       node = node.dirs[dirName];
+      if (fm > node.mtime) node.mtime = fm;
     }
-    node.files.push({ name: parts[parts.length - 1], path: f });
+    node.files.push({ name: parts[parts.length - 1], path: f, mtime: fm });
   }
   return root;
 }
 
 function renderTreeNode(node, container, prefix, depth, forceExpand) {
-  const dirNames = Object.keys(node.dirs).sort((a, b) => a.localeCompare(b));
+  const dirNames = Object.keys(node.dirs).sort((a, b) => {
+    if (fileSortMode === 'mtime') {
+      const diff = (node.dirs[b].mtime || 0) - (node.dirs[a].mtime || 0);
+      if (diff !== 0) return diff;
+    }
+    return a.localeCompare(b);
+  });
   for (const dirName of dirNames) {
     const dirPath = prefix ? `${prefix}/${dirName}` : dirName;
     const isCollapsed = !forceExpand && collapsedDirs.has(dirPath);
@@ -1645,7 +1703,13 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     }
   }
 
-  const sortedFiles = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedFiles = [...node.files].sort((a, b) => {
+    if (fileSortMode === 'mtime') {
+      const diff = (b.mtime || 0) - (a.mtime || 0);
+      if (diff !== 0) return diff;
+    }
+    return a.name.localeCompare(b.name);
+  });
   for (const item of sortedFiles) {
     const isSel = selectedFiles.includes(item.path);
     const div = document.createElement('div');
