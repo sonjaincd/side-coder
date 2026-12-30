@@ -1,10 +1,22 @@
-# Side Coder
+<p align="center">
+  <img src="brand/side-coder.svg" width="128" height="128" alt="Side Coder">
+</p>
 
-English | [中文说明](#中文说明)
+<h1 align="center">Side Coder</h1>
 
-**Running out of Antigravity quota while your Gemini web quota sits unused?** Side Coder lets you use your chat quota directly through your browser's native AI sidebar (**Chrome Gemini Side Panel** & **Edge Copilot Sidebar**) to code locally, edit project files, preview patches, and run tests—no API key, browser extension, MCP server, or tunneling required.
+<p align="center">
+  <strong>Use your AI chat quota to code locally.</strong><br>
+  Edit files, preview patches, and run tests with your browser’s AI sidebar.<br>
+  Works with Gemini in Chrome and Copilot in Edge.<br>
+  <em>No API key, browser extension, MCP server, or tunnel required.</em>
+</p>
 
-> *Let Google and Microsoft make sidebar AI smarter—Side Coder gives them an ever-better local workspace to work in.*
+<p align="center">
+  <a href="#demo">Demo</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="https://github.com/sonjaincd/side-coder/releases/latest">Download</a> ·
+  <a href="#中文说明">中文说明</a>
+</p>
 
 ## Demo
 

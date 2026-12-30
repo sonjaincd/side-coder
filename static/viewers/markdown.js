@@ -153,6 +153,67 @@ function formatEmphasis(escapedText) {
   return s;
 }
 
+function parseHtmlAttrs(raw) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let m;
+  while ((m = re.exec(String(raw || ''))) !== null) {
+    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return attrs;
+}
+
+function extractSafeAlignStyle(attrText) {
+  const attrs = parseHtmlAttrs(attrText);
+  const align = String(attrs.align || '').trim().toLowerCase();
+  if (align === 'left' || align === 'center' || align === 'right') {
+    return ` style="text-align:${align}"`;
+  }
+  return '';
+}
+
+function renderSafeLinkHtml(labelHtml, url, baseFile) {
+  const trimmedUrl = String(url || '').trim();
+  if (/^https?:\/\//i.test(trimmedUrl)) {
+    return `<a href="${esc(trimmedUrl)}" target="_blank" rel="noopener">${labelHtml}</a>`;
+  }
+  if (/^mailto:/i.test(trimmedUrl)) {
+    return `<a href="${esc(trimmedUrl)}">${labelHtml}</a>`;
+  }
+  if (trimmedUrl.startsWith('#')) {
+    return `<a href="${esc(trimmedUrl)}" data-md-hash="${esc(trimmedUrl.slice(1))}">${labelHtml}</a>`;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmedUrl)) {
+    return labelHtml;
+  }
+  const hashIdx = trimmedUrl.indexOf('#');
+  const rawPath = hashIdx >= 0 ? trimmedUrl.slice(0, hashIdx) : trimmedUrl;
+  const rawHash = hashIdx >= 0 ? trimmedUrl.slice(hashIdx + 1) : '';
+  const resolved = resolveRelativeFile(baseFile, rawPath);
+  if (resolved) {
+    return `<a href="${esc(trimmedUrl)}" data-md-file="${esc(resolved)}" data-md-hash="${esc(rawHash)}">${labelHtml}</a>`;
+  }
+  return labelHtml;
+}
+
+function renderSafeHtmlImg(attrText, baseFile) {
+  const attrs = parseHtmlAttrs(attrText);
+  const src = resolveLocalImageUrl(baseFile, attrs.src || '');
+  const alt = attrs.alt || '';
+  if (!src) return esc(alt);
+  const parts = [`src="${esc(src)}"`, `alt="${esc(alt)}"`, 'loading="lazy"'];
+  if (attrs.width && /^\d+(?:px|%)?$/i.test(attrs.width.trim())) {
+    parts.push(`width="${esc(attrs.width.trim())}"`);
+  }
+  if (attrs.height && /^\d+(?:px|%)?$/i.test(attrs.height.trim())) {
+    parts.push(`height="${esc(attrs.height.trim())}"`);
+  }
+  if (attrs.title) {
+    parts.push(`title="${esc(attrs.title)}"`);
+  }
+  return `<img ${parts.join(' ')}>`;
+}
+
 function renderInline(text, baseFile) {
   const slots = [];
   const pushSlot = (html) => {
@@ -178,27 +239,25 @@ function renderInline(text, baseFile) {
   // 3. Links: [text](url) with protocol allowlist
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
     const labelHtml = restoreSlots(formatEmphasis(esc(label)));
-    const trimmedUrl = String(url || '').trim();
-    if (/^https?:\/\//i.test(trimmedUrl)) {
-      return pushSlot(`<a href="${esc(trimmedUrl)}" target="_blank" rel="noopener">${labelHtml}</a>`);
-    }
-    if (/^mailto:/i.test(trimmedUrl)) {
-      return pushSlot(`<a href="${esc(trimmedUrl)}">${labelHtml}</a>`);
-    }
-    if (trimmedUrl.startsWith('#')) {
-      return pushSlot(`<a href="${esc(trimmedUrl)}" data-md-hash="${esc(trimmedUrl.slice(1))}">${labelHtml}</a>`);
-    }
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmedUrl)) {
-      return pushSlot(labelHtml);
-    }
-    const hashIdx = trimmedUrl.indexOf('#');
-    const rawPath = hashIdx >= 0 ? trimmedUrl.slice(0, hashIdx) : trimmedUrl;
-    const rawHash = hashIdx >= 0 ? trimmedUrl.slice(hashIdx + 1) : '';
-    const resolved = resolveRelativeFile(baseFile, rawPath);
-    if (resolved) {
-      return pushSlot(`<a href="${esc(trimmedUrl)}" data-md-file="${esc(resolved)}" data-md-hash="${esc(rawHash)}">${labelHtml}</a>`);
-    }
-    return pushSlot(labelHtml);
+    return pushSlot(renderSafeLinkHtml(labelHtml, url, baseFile));
+  });
+
+  // 3.5 Safe inline HTML allowlist (br, img, a, basic formatting)
+  s = s.replace(/<br\s*\/?>/gi, () => pushSlot('<br>'));
+  s = s.replace(/<img\s+([^>]*?)\/?>/gi, (_, attrText) =>
+    pushSlot(renderSafeHtmlImg(attrText, baseFile))
+  );
+  s = s.replace(/<a\s+([^>]*?)>([\s\S]*?)<\/a>/gi, (_, attrText, inner) => {
+    const attrs = parseHtmlAttrs(attrText);
+    const innerHtml = renderInline(restoreSlots(inner), baseFile);
+    return pushSlot(renderSafeLinkHtml(innerHtml, attrs.href || '', baseFile));
+  });
+  s = s.replace(/<(strong|b|em|i|del|s|code|kbd|sub|sup)>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => {
+    const t = tag.toLowerCase();
+    const innerHtml = t === 'code'
+      ? esc(restoreSlots(inner))
+      : renderInline(restoreSlots(inner), baseFile);
+    return pushSlot(`<${t}>${innerHtml}</${t}>`);
   });
 
   // 4. Escape remaining plain text and apply inline emphasis
@@ -277,6 +336,49 @@ function markdownToHtml(md, baseFile, slugCounts = new Map()) {
       }
       if (i < lines.length) i++;
       out.push(`<pre><code class="lang-${esc(lang)}">${esc(buf.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    // Safe block HTML allowlist (p, div, h1-h6 with optional align)
+    const htmlBlock = trimmed.match(/^<(p|div|h[1-6])(\s+[^>]*)?>([\s\S]*)$/i);
+    if (htmlBlock) {
+      const tag = htmlBlock[1].toLowerCase();
+      const alignStyle = extractSafeAlignStyle(htmlBlock[2] || '');
+      const closeRe = new RegExp(`</${tag}>`, 'i');
+      let inner = '';
+      if (closeRe.test(htmlBlock[3])) {
+        inner = htmlBlock[3].replace(closeRe, '').trim();
+        i++;
+      } else {
+        const buf = [];
+        if (htmlBlock[3].trim()) buf.push(htmlBlock[3].trim());
+        i++;
+        while (i < lines.length && !closeRe.test(lines[i])) {
+          buf.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) {
+          const tail = lines[i].replace(closeRe, '').trim();
+          if (tail) buf.push(tail);
+          i++;
+        }
+        inner = buf.join('\n').trim();
+      }
+      if (/^h[1-6]$/.test(tag)) {
+        const baseSlug = slugifyHeading(inner.replace(/<[^>]+>/g, ''));
+        let anchorAttr = '';
+        if (baseSlug) {
+          const count = slugCounts.get(baseSlug) || 0;
+          slugCounts.set(baseSlug, count + 1);
+          const slug = count === 0 ? baseSlug : `${baseSlug}-${count}`;
+          anchorAttr = ` data-md-anchor="${esc(slug)}"`;
+        }
+        out.push(`<${tag}${anchorAttr}${alignStyle}>${renderInline(inner, baseFile)}</${tag}>`);
+      } else if (tag === 'div') {
+        out.push(`<div${alignStyle}>${markdownToHtml(inner, baseFile, slugCounts)}</div>`);
+      } else {
+        out.push(`<p${alignStyle}>${renderInline(inner, baseFile)}</p>`);
+      }
       continue;
     }
 
@@ -370,6 +472,7 @@ function markdownToHtml(md, baseFile, slugCounts = new Map()) {
       !/^#{1,6}\s+/.test(lines[i].trim()) &&
       !/^(?:---+|\*\*\*+|___+)$/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('>') &&
+      !/^<(?:p|div|h[1-6])(?:\s|>)/i.test(lines[i].trim()) &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim()) &&
       !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))
