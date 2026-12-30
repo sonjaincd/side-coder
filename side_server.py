@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 DEFAULT_PROJECT_VERSION = "0.1.0"
 
 IGNORE_DIRS = {
@@ -2505,6 +2505,102 @@ def get_clipboard_sequence_number() -> str:
     return ""
 
 
+def get_current_clipboard_hash() -> str:
+    """计算当前系统剪贴板哈希，与 inspect_clipboard_for_project 保持一致。"""
+    seq = get_clipboard_sequence_number()
+    text = read_system_clipboard()
+    if not text or len(text) > 1024 * 1024:
+        return ""
+    text_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return f"{seq}:{text_hash}" if seq else text_hash
+
+
+def write_system_clipboard(text: str, expected_hash: str = "") -> dict:
+    """零依赖写入系统剪贴板纯文本，并返回写入后的剪贴板哈希供前端静默去重。"""
+    if expected_hash:
+        cur_hash = get_current_clipboard_hash()
+        if cur_hash != expected_hash:
+            return {"ok": False, "skipped": True, "reason": "clipboard_changed", "hash": cur_hash}
+
+    content = str(text or "")
+    ok = False
+    if os.name == "nt":
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            user32.OpenClipboard.restype = ctypes.c_int
+            user32.EmptyClipboard.argtypes = []
+            user32.EmptyClipboard.restype = ctypes.c_int
+            user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+            user32.SetClipboardData.restype = ctypes.c_void_p
+            user32.CloseClipboard.argtypes = []
+            user32.CloseClipboard.restype = ctypes.c_int
+            kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+            kernel32.GlobalAlloc.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalUnlock.restype = ctypes.c_int
+            kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+            kernel32.GlobalFree.restype = ctypes.c_void_p
+
+            gmem_moveable = 0x0002
+            cf_unicode_text = 13
+            raw_bytes = content.encode("utf-16-le") + b"\x00\x00"
+            h_mem = kernel32.GlobalAlloc(gmem_moveable, len(raw_bytes))
+            if h_mem:
+                ptr = kernel32.GlobalLock(h_mem)
+                if ptr:
+                    ctypes.memmove(ptr, raw_bytes, len(raw_bytes))
+                    kernel32.GlobalUnlock(h_mem)
+                    if user32.OpenClipboard(None):
+                        try:
+                            user32.EmptyClipboard()
+                            if user32.SetClipboardData(cf_unicode_text, h_mem):
+                                ok = True
+                                h_mem = None
+                        finally:
+                            user32.CloseClipboard()
+                if h_mem:
+                    kernel32.GlobalFree(h_mem)
+        except Exception:
+            ok = False
+    elif sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["pbcopy"],
+                input=content,
+                text=True,
+                encoding="utf-8",
+                timeout=1.5,
+            )
+            ok = proc.returncode == 0
+        except Exception:
+            ok = False
+    else:
+        for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    input=content,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=1.5,
+                )
+                if proc.returncode == 0:
+                    ok = True
+                    break
+            except Exception:
+                continue
+
+    seq = get_clipboard_sequence_number()
+    text_hash = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:16] if content else ""
+    clip_hash = f"{seq}:{text_hash}" if (seq and text_hash) else text_hash
+    return {"ok": ok, "hash": clip_hash}
+
+
 def inspect_clipboard_for_project(last_hash: str = "") -> dict:
     seq = get_clipboard_sequence_number()
     text = read_system_clipboard()
@@ -2997,6 +3093,14 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 save_registry(registry)
                 self._send_json({"ok": True, "removed": name})
                 return
+            if parsed.path == "/api/clipboard/write":
+                res = write_system_clipboard(
+                    str(payload.get("text", "")),
+                    expected_hash=str(payload.get("expected_hash", "") or ""),
+                )
+                self._send_json(res)
+                return
+
             if parsed.path == "/api/shutdown":
                 self._send_json({"ok": True, "message": "Side Coder is stopping..."})
                 def _graceful_stop():

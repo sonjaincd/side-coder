@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 ## At a Glance
 
 - **Full-DOM Reading**: No virtual scrolling—sidebar AI reads complete multi-file source code, directory trees, and runtime errors directly from the page.
-- **One-Click Patch Loop**: Copy an AI patch or `SELECT` block → clipboard auto-detection floating bar (or `Ctrl+V`) → colorized diff preview → atomic apply.
+- **One-Click Patch Loop**: Copy an AI patch or `SELECT` block → clipboard watch (Auto / Prompt / Off, or `Ctrl+V`) with auto-receipts → colorized diff preview → atomic apply.
 - **Safety First**: Runs strictly on `127.0.0.1` with random `SESSION_TOKEN`; every change requires human approval, checks hash conflicts, auto-backs up (`.code_desk_bak/`), and supports one-click `/undo`.
 - **Zero Dependencies**: Pure Python 3.10+ standard library + vanilla HTML/CSS/JS, with a Hub launcher (`:49999`), project color themes, Dev Server manager, Git helper, and bilingual UI (`/lang`).
 
@@ -102,7 +102,7 @@ python side_server.py --hub --stop          # Stop Hub
 ### 开箱速览
 
 - **完整 DOM 渲染**：告别虚拟滚动，侧栏 AI 可直接通读多文件源码、目录树与运行报错。
-- **丝滑补丁闭环**：复制 AI 输出的补丁或选文件指令 → 剪贴板自动感应浮动条（或 `Ctrl+V`）→ 红绿 Diff 预览 → 原子写入。
+- **丝滑补丁闭环**：复制 AI 输出的补丁或选文件指令 → 剪贴板感应（自动 / 逐次确认 / 关闭，或 `Ctrl+V`）与自动回执 → 红绿 Diff 预览 → 原子写入。
 - **安全可回退**：仅监听 `127.0.0.1` 并校验随机 `SESSION_TOKEN`；所有修改需人工确认，写入前做哈希冲突检查并自动备份（`.code_desk_bak/`），支持一键 `/undo`。
 - **零依赖开箱即用**：纯 Python 3.10+ 标准库 + 原生前端，内置 Hub 总控台（`:49999`）、项目主题色、常驻服务管理、Git 提交助手与中英双语切换（`/lang`）。
 

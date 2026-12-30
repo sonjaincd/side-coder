@@ -12,8 +12,10 @@ let readingModeFiles = new Set();
 const editDrafts = new Map();
 let pendingChanges = [];
 let pendingPatchProject = "";
+let pendingPatchClipHash = "";
 let pendingDeleteChanges = [];
 let pendingDeleteProject = "";
+let pendingDeleteClipHash = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
 const MARKDOWN_EXTS = ['.md', '.markdown'];
 const BINARY_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
@@ -138,6 +140,7 @@ async function syncProjectThemeFromMeta() {
     if (getLang() !== prevLang) {
       applyI18n();
       updateFileSortBtn();
+      updateClipWatchBtn();
       updateProjectVersionBadge();
       applyReadOnlyUi();
       updateAutoTestBtn();
@@ -343,8 +346,15 @@ function syncSettingsModal(syncCmdInput = false) {
     }
   }
 
-  const clipCb = document.getElementById('set-clip-watch');
-  if (clipCb) clipCb.checked = isClipWatchEnabled();
+  const clipSel = document.getElementById('set-clip-mode');
+  if (clipSel) {
+    const isEn = getLang() === 'en';
+    clipSel.innerHTML =
+      '<option value="auto">' + (isEn ? 'Auto' : '自动') + '</option>' +
+      '<option value="prompt">' + (isEn ? 'Prompt' : '逐次确认') + '</option>' +
+      '<option value="off">' + (isEn ? 'Off' : '关闭') + '</option>';
+    clipSel.value = getClipWatchMode();
+  }
   const skipDelCb = document.getElementById('set-skip-delete-confirm');
   if (skipDelCb) skipDelCb.checked = isSkipDeleteConfirmEnabled();
 
@@ -904,6 +914,7 @@ async function onSettingsLangChange(target) {
   if (prevLang !== next || saveVal === 'auto') {
     applyI18n();
     updateFileSortBtn();
+    updateClipWatchBtn();
     applyColorMode(document.body.classList.contains('theme-light') ? 'light' : 'dark');
     updateProjectVersionBadge();
     applyReadOnlyUi();
@@ -942,8 +953,8 @@ function onSettingsSkipDeleteChange(checked) {
   setSkipDeleteConfirmEnabled(checked);
 }
 
-function onSettingsClipChange(checked) {
-  setClipWatchEnabled(checked);
+function onSettingsClipChange(mode) {
+  setClipWatchMode(mode);
 }
 
 async function onSettingsAutoTestSave(fromToggle) {
@@ -1228,7 +1239,7 @@ async function toggleAutoTest() {
   }
 }
 
-async function triggerAutoTestIfEnabled(changedFiles = []) {
+async function triggerAutoTestIfEnabled(changedFiles = [], expectedClipHash = '') {
   const cmd = (metaInfo.auto_test_cmd || '').trim();
   if (!metaInfo.auto_test_enabled || !cmd) return;
   const seq = ++autoTestSeq;
@@ -1251,11 +1262,7 @@ async function triggerAutoTestIfEnabled(changedFiles = []) {
     const sec = (data.duration_ms / 1000).toFixed(2) + 's';
     const truncTag = data.truncated ? t('tagTruncated') : '';
     lastAiFeedbackText = buildAiTestFeedback(changedFiles, data);
-    let autoCopied = false;
-    try {
-      await navigator.clipboard.writeText(lastAiFeedbackText);
-      autoCopied = true;
-    } catch (e) {}
+    const autoCopied = await writeClipboardReceipt(lastAiFeedbackText, { force: true, expectedHash: expectedClipHash });
     const copyTag = autoCopied ? t('tagCopied') : '';
     const copyAction = autoCopied ? null : { label: t('runCopyAiBtn'), onClick: () => copyAiFeedback() };
     if (data.ok) {
@@ -2253,11 +2260,13 @@ function closeModal(id) {
   if (id === 'diff-modal') {
     pendingChanges = [];
     pendingPatchProject = "";
+    pendingPatchClipHash = "";
     window.__DIFF_APPLY_BLOCKED__ = true;
   }
   if (id === 'delete-confirm-modal') {
     pendingDeleteChanges = [];
     pendingDeleteProject = "";
+    pendingDeleteClipHash = "";
   }
 }
 
@@ -2281,8 +2290,10 @@ async function submitPaste() {
   await previewPatchText(raw);
 }
 
-async function previewPatchText(rawText) {
+async function previewPatchText(rawText, options = {}) {
   if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  const source = (options && options.source) || 'manual';
+  const clipHash = (options && options.clipHash) || '';
   showLoading(t('loadingPreview'));
   let data;
   try {
@@ -2303,11 +2314,14 @@ async function previewPatchText(rawText) {
   const body = document.getElementById('diff-body');
   pendingChanges = [];
   pendingPatchProject = data.declared_project || "";
+  pendingPatchClipHash = clipHash;
   pendingDeleteChanges = [];
   pendingDeleteProject = "";
+  pendingDeleteClipHash = "";
 
   if (data.error) {
     window.__LAST_PATCH_FIX_PROMPT__ = t('patchParseFixPrompt', { err: data.error });
+    writeClipboardReceipt(window.__LAST_PATCH_FIX_PROMPT__, { expectedHash: clipHash });
     body.innerHTML = `
       <div class="err-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <span>${escapeHtml(t('patchParseFail', { err: data.error }))}</span>
@@ -2341,12 +2355,14 @@ async function previewPatchText(rawText) {
       base_hash: item.base_hash,
     }));
     const deleteProject = data.declared_project || "";
-    if (isSkipDeleteConfirmEnabled()) {
-      await applyChanges(deleteList, deleteProject);
+    const allowSkipDelete = source !== 'auto' && isSkipDeleteConfirmEnabled();
+    if (allowSkipDelete) {
+      await applyChanges(deleteList, deleteProject, clipHash);
       return;
     }
     pendingDeleteChanges = deleteList;
     pendingDeleteProject = deleteProject;
+    pendingDeleteClipHash = clipHash;
     const descEl = document.getElementById('delete-confirm-desc');
     const listEl = document.getElementById('delete-confirm-list');
     const skipCb = document.getElementById('delete-skip-confirm-cb');
@@ -2371,6 +2387,7 @@ async function previewPatchText(rawText) {
   }
   if (missingEndMarker) {
     window.__LAST_PATCH_FIX_PROMPT__ = t('patchIncompleteFixPrompt');
+    writeClipboardReceipt(window.__LAST_PATCH_FIX_PROMPT__, { expectedHash: clipHash });
     html +=
       '<div class="err-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">' +
         '<span>' + escapeHtml(t('patchIncompleteWarn')) + '</span>' +
@@ -2461,6 +2478,7 @@ async function previewPatchText(rawText) {
   const allNoChange = !hasError && !hasSyntaxError && data.items.length > 0 && !hasActualChange;
   if (hasError || hasSyntaxError) {
     window.__LAST_PATCH_FIX_PROMPT__ = t(hasError ? 'patchMatchFixPrompt' : 'patchSyntaxFixPrompt', { list: failedLines.join('\n') });
+    writeClipboardReceipt(window.__LAST_PATCH_FIX_PROMPT__, { expectedHash: clipHash });
     const blockMsg = hasError ? t('patchMatchBlocked') : t('patchSyntaxBlocked');
     html = `
       <div class="${hasSyntaxError && !hasError ? 'err-box' : 'warn-box'}" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
@@ -2552,6 +2570,7 @@ async function confirmDeleteChanges() {
   if (!modal || !modal.classList.contains('open')) return;
   const changesToDelete = [...pendingDeleteChanges];
   const projectToDelete = pendingDeleteProject;
+  const clipHashToDelete = pendingDeleteClipHash;
   if (!changesToDelete.length || !changesToDelete.every(ch => ch && ch.mode === 'DELETE')) {
     closeModal('delete-confirm-modal');
     return;
@@ -2561,10 +2580,10 @@ async function confirmDeleteChanges() {
     setSkipDeleteConfirmEnabled(true);
   }
   closeModal('delete-confirm-modal');
-  await applyChanges(changesToDelete, projectToDelete);
+  await applyChanges(changesToDelete, projectToDelete, clipHashToDelete);
 }
 
-async function applyChanges(changesOverride = null, projectOverride = null) {
+async function applyChanges(changesOverride = null, projectOverride = null, clipHashOverride = '') {
   const isOverride = Array.isArray(changesOverride);
   if (!isOverride) {
     const diffModal = document.getElementById('diff-modal');
@@ -2574,6 +2593,7 @@ async function applyChanges(changesOverride = null, projectOverride = null) {
   }
   const changesToApply = isOverride ? changesOverride : [...pendingChanges];
   const projectToApply = isOverride ? (projectOverride || '') : pendingPatchProject;
+  const clipHashToUse = isOverride ? (clipHashOverride || '') : pendingPatchClipHash;
   if (!changesToApply.length) return;
   if (autoTestSaving) {
     showToast(t('autoTestSavingWait'), 'warn');
@@ -2619,6 +2639,22 @@ async function applyChanges(changesOverride = null, projectOverride = null) {
   if (!isOverride) {
     closeModal('diff-modal');
   }
+  if (!willAutoTest && ((data.written || []).length || deletedList.length)) {
+    const isEn = typeof getLang === 'function' && getLang() === 'en';
+    let receipt = '';
+    if (deletedList.length && !(data.written || []).length) {
+      const tr = t('clipReceiptDeleted', { files: deletedList.join(', ') });
+      receipt = tr === 'clipReceiptDeleted'
+        ? (isEn ? `Deleted ${deletedList.join(', ')}. Please continue.` : `已删除 ${deletedList.join(', ')}，请继续。`)
+        : tr;
+    } else {
+      const tr = t('clipReceiptApplied');
+      receipt = tr === 'clipReceiptApplied'
+        ? (isEn ? 'Patch applied. Please continue.' : '补丁已应用，请继续。')
+        : tr;
+    }
+    writeClipboardReceipt(receipt, { expectedHash: clipHashToUse });
+  }
   if (updatedProjectLang) {
     if (getUnsavedFiles().length > 0) {
       showToast(
@@ -2651,7 +2687,7 @@ async function applyChanges(changesOverride = null, projectOverride = null) {
   }
   await refreshFiles();
   triggerAutoRestartIfEnabled();
-  triggerAutoTestIfEnabled(changedFiles);
+  triggerAutoTestIfEnabled(changedFiles, clipHashToUse);
 }
 
 function escapeHtml(str) {
@@ -3132,7 +3168,8 @@ async function submitGitAction(shouldPush) {
   }
 }
 
-async function tryHandleSelectCommand(rawText) {
+async function tryHandleSelectCommand(rawText, options = {}) {
+  const clipHash = (options && options.clipHash) || '';
   if (/^(?:===+\s*)?FILE:\s*.+/m.test(rawText)) return false;
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   let mode = '';
@@ -3234,6 +3271,20 @@ async function tryHandleSelectCommand(rawText) {
   const msgs = [t('selectDone', { count: matched.length })];
   if (missing.length) msgs.push(t('selectMissing', { list: missing.join(', ') }));
   showToast(msgs.join('\n'), missing.length ? 'warn' : 'success');
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  let receipt = '';
+  if (missing.length) {
+    const tr = t('clipReceiptSelectMissing', { count: matched.length, missing: missing.join(', ') });
+    receipt = tr === 'clipReceiptSelectMissing'
+      ? (isEn ? `Selected ${matched.length} file(s) (not found: ${missing.join(', ')}). Please continue.` : `已勾选 ${matched.length} 个文件（未找到：${missing.join(', ')}），请继续。`)
+      : tr;
+  } else {
+    const tr = t('clipReceiptSelect', { count: matched.length });
+    receipt = tr === 'clipReceiptSelect'
+      ? (isEn ? `Selected ${matched.length} file(s). Please continue.` : `已勾选 ${matched.length} 个文件，请继续。`)
+      : tr;
+  }
+  writeClipboardReceipt(receipt, { expectedHash: clipHash });
   return true;
 }
 
@@ -3941,7 +3992,7 @@ function renderCmdHelp() {
   const cmds = [
     ['/autotest [cmd|off]', t('cmdAutotestDesc')],
     ['/clear', t('cmdClearDesc')],
-    ['/clip [on|off]', t('cmdClipDesc')],
+    ['/clip [auto|prompt|off]', t('cmdClipDesc')],
     ['/dev', t('cmdDevDesc')],
     ['/export', t('cmdExportDesc')],
     ['/git', t('cmdGitDesc')],
@@ -4212,8 +4263,15 @@ async function runCmdPalette(raw) {
   if (cmd === '/clip') {
     closeModal('cmd-modal');
     const a = arg.toLowerCase();
-    const next = a === 'on' ? true : (a === 'off' ? false : !isClipWatchEnabled());
-    setClipWatchEnabled(next);
+    if (a === 'auto' || a === 'on') {
+      setClipWatchMode('auto');
+    } else if (a === 'prompt') {
+      setClipWatchMode('prompt');
+    } else if (a === 'off') {
+      setClipWatchMode('off');
+    } else {
+      cycleClipWatchMode();
+    }
     return;
   }
 
@@ -4338,39 +4396,80 @@ let clipPollInFlight = false;
 let clipPollEpoch = 0;
 let activeClipPayload = null;
 
-function isClipWatchEnabled() {
+function getClipWatchMode() {
   try {
-    return localStorage.getItem(CLIP_WATCH_STORAGE_KEY) !== '0';
+    const v = localStorage.getItem(CLIP_WATCH_STORAGE_KEY);
+    if (v === '0' || v === 'off') return 'off';
+    if (v === 'auto') return 'auto';
+    return 'prompt';
   } catch (e) {
-    return true;
+    return 'prompt';
   }
 }
 
-function updateClipWatchBtn() {
-  const cb = document.getElementById('clip-watch-cb');
-  const wrap = document.getElementById('clip-watch-wrap');
-  const enabled = isClipWatchEnabled();
-  if (cb) cb.checked = enabled;
-  if (wrap) wrap.title = enabled ? t('tipClipWatchOn') : t('tipClipWatchOff');
+function isClipWatchEnabled() {
+  return getClipWatchMode() !== 'off';
 }
 
-function setClipWatchEnabled(enabled) {
+function getClipWatchModeLabel(mode) {
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  if (mode === 'off') return isEn ? 'Off' : '关闭';
+  if (mode === 'prompt') return isEn ? 'Prompt' : '逐次确认';
+  return isEn ? 'Auto' : '自动';
+}
+
+function updateClipWatchBtn() {
+  const btn = document.getElementById('clip-watch-btn');
+  const labelEl = document.getElementById('clip-watch-mode-label');
+  const mode = getClipWatchMode();
+  const modeLabel = getClipWatchModeLabel(mode);
+  if (labelEl) labelEl.textContent = `· ${modeLabel}`;
+  if (btn) {
+    const isEn = typeof getLang === 'function' && getLang() === 'en';
+    btn.title = isEn
+      ? `Clipboard Watch: ${modeLabel} (click to cycle Auto / Prompt / Off)`
+      : `剪贴板感应：${modeLabel}（点击切换：自动 / 逐次确认 / 关闭）`;
+  }
+}
+
+function setClipWatchMode(mode) {
+  let next = String(mode || '').toLowerCase();
+  if (mode === true || next === '1' || next === 'on') next = 'prompt';
+  else if (mode === false || next === '0') next = 'off';
+  if (next !== 'auto' && next !== 'prompt' && next !== 'off') next = 'prompt';
+
   clipPollEpoch += 1;
   clipPollInFlight = false;
   try {
-    localStorage.setItem(CLIP_WATCH_STORAGE_KEY, enabled ? '1' : '0');
+    localStorage.setItem(CLIP_WATCH_STORAGE_KEY, next);
   } catch (e) {}
   updateClipWatchBtn();
-  if (!enabled) {
+  syncSettingsModal(false);
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  const modeLabel = getClipWatchModeLabel(next);
+  if (next === 'off') {
     hideClipFloat(false);
-    showToast(t('clipWatchDisabled'), 'info');
+    showToast(isEn ? 'Clipboard Watch: Off (manual Ctrl+V)' : '剪贴板感应：已关闭（手工 Ctrl+V）', 'info');
   } else {
     clipPollInitialized = false;
     lastClipHash = '';
     dismissedClipHash = '';
     pollClipboardOnce();
-    showToast(t('clipWatchEnabled'), 'success');
+    showToast(
+      isEn ? `Clipboard Watch: ${modeLabel}` : `剪贴板感应已切换为：${modeLabel}`,
+      'success'
+    );
   }
+}
+
+function setClipWatchEnabled(enabled) {
+  setClipWatchMode(enabled ? 'auto' : 'off');
+}
+
+function cycleClipWatchMode() {
+  const cur = getClipWatchMode();
+  const next = cur === 'auto' ? 'prompt' : (cur === 'prompt' ? 'off' : 'auto');
+  setClipWatchMode(next);
 }
 
 function ensureClipFloatEl() {
@@ -4421,10 +4520,11 @@ function showClipFloat(data) {
   actBtn.textContent = btnText;
   actBtn.onclick = async () => {
     const raw = activeClipPayload ? activeClipPayload.text : '';
+    const activeHash = activeClipPayload ? (activeClipPayload.hash || '') : '';
     hideClipFloat(true);
     if (!raw) return;
-    if (await tryHandleSelectCommand(raw)) return;
-    await previewPatchText(raw);
+    if (await tryHandleSelectCommand(raw, { clipHash: activeHash })) return;
+    await previewPatchText(raw, { source: 'manual', clipHash: activeHash });
   };
 
   const closeBtn = document.createElement('button');
@@ -4436,6 +4536,79 @@ function showClipFloat(data) {
   el.appendChild(actBtn);
   el.appendChild(closeBtn);
   el.classList.add('open');
+}
+
+async function writeClipboardReceipt(text, options = {}) {
+  const content = String(text || '');
+  if (!content) return false;
+  const opts = typeof options === 'boolean' ? { force: options } : (options || {});
+  const force = Boolean(opts.force);
+  const expectedHash = String(opts.expectedHash || '');
+  if (!expectedHash) return false;
+  if (!force && !isClipWatchEnabled()) return false;
+  try {
+    const res = await fetch('/api/clipboard/write', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: content, expected_hash: expectedHash }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.skipped) return false;
+      if (data && data.hash) {
+        lastClipHash = data.hash;
+        dismissedClipHash = data.hash;
+      }
+      if (data && data.ok) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function extractDeclaredProject(rawText) {
+  const m = String(rawText || '').replace(/\r\n/g, '\n').match(/^PROJECT:\s*(.+)$/m);
+  return m ? m[1].trim() : '';
+}
+
+async function handleDetectedClipboard(data) {
+  const raw = String((data && data.text) || '');
+  if (!raw.trim()) return;
+  const clipHash = (data && data.hash) || '';
+  const declaredProj = extractDeclaredProject(raw);
+  if (declaredProj && metaInfo.project && declaredProj !== metaInfo.project) {
+    dismissedClipHash = clipHash;
+    hideClipFloat(false);
+    return;
+  }
+  if (getClipWatchMode() === 'prompt') {
+    showClipFloat(data);
+    return;
+  }
+  const active = document.activeElement;
+  const isTyping = Boolean(
+    active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
+  );
+  if (isTyping) {
+    showClipFloat(data);
+    return;
+  }
+  if (data.kind === 'select') {
+    dismissedClipHash = clipHash;
+    hideClipFloat(false);
+    await tryHandleSelectCommand(raw, { clipHash });
+    return;
+  }
+  if (data.kind === 'patch') {
+    if (isReadOnly()) return;
+    const hasEnd = /(?:^|\n)===\s*END\s*===(?:\s*$|\n)/.test(raw.replace(/\r\n/g, '\n'));
+    if (!hasEnd) {
+      showClipFloat(data);
+      return;
+    }
+    dismissedClipHash = clipHash;
+    hideClipFloat(false);
+    await previewPatchText(raw, { source: 'auto', clipHash });
+  }
 }
 
 async function pollClipboardOnce() {
@@ -4451,6 +4624,7 @@ async function pollClipboardOnce() {
     if (!res.ok) return;
     const data = await res.json();
     if (epoch !== clipPollEpoch || !isClipWatchEnabled()) return;
+    if (document.hidden || document.querySelector('.modal-mask.open')) return;
     if (!clipPollInitialized) {
       clipPollInitialized = true;
       lastClipHash = data.hash || '';
@@ -4463,7 +4637,7 @@ async function pollClipboardOnce() {
       dismissedClipHash = '';
     }
     if ((data.kind === 'patch' || data.kind === 'select') && data.hash && data.hash !== dismissedClipHash) {
-      showClipFloat(data);
+      await handleDetectedClipboard(data);
     } else if (data.kind === 'none') {
       hideClipFloat(false);
     }

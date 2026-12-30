@@ -105,11 +105,7 @@
     <span class="stat-pill" id="sel-stats" data-i18n="statsEmpty">已选 0 个文件 · 0 字符</span>
   </div>
   <div class="status-right">
-    <label class="status-switch" id="clip-watch-wrap" title="自动感应剪贴板">
-      <span data-i18n="statusClipWatch">剪贴板感应</span>
-      <input type="checkbox" id="clip-watch-cb" onchange="setClipWatchEnabled(this.checked)" />
-      <span class="switch-track"><span class="switch-thumb"></span></span>
-    </label>
+    <button class="status-btn" id="clip-watch-btn" onclick="cycleClipWatchMode()" title="剪贴板感应模式（点击切换）"><span data-i18n="statusClipWatch">剪贴板感应</span><span id="clip-watch-mode-label" style="margin-left:4px; opacity:0.85;"></span></button>
     <button class="status-btn" id="color-mode-btn" onclick="toggleColorMode()" title="切换白天/暗黑模式"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
     <button class="status-btn" id="msg-btn" onclick="openMsgModal()" data-i18n-title="tipMsg" title="查看历史通知消息"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
     <button class="status-btn" id="settings-btn" onclick="openSettingsModal()" data-i18n-title="tipSettings" title="设置（/settings）"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -307,10 +303,11 @@
             <div class="settings-desc" data-i18n="settingsClipDesc">复制补丁或 SELECT 指令后自动弹出快捷浮动条</div>
           </div>
           <div class="settings-control">
-            <label class="status-switch">
-              <input type="checkbox" id="set-clip-watch" onchange="onSettingsClipChange(this.checked)">
-              <span class="switch-track"><span class="switch-thumb"></span></span>
-            </label>
+            <select id="set-clip-mode" class="settings-select" onchange="onSettingsClipChange(this.value)">
+              <option value="auto">自动</option>
+              <option value="prompt">逐次确认</option>
+              <option value="off">关闭</option>
+            </select>
           </div>
         </div>
         <div class="settings-row">
