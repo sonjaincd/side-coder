@@ -1356,9 +1356,7 @@ function renderWelcomeHtml() {
   const isEn = typeof getLang === 'function' && getLang() === 'en';
   const proj = metaInfo.project || 'Side Coder';
   const ro = isReadOnly();
-  const sub = isEn
-    ? 'Select files on the left to start collaborating, or press Ctrl+V to apply a patch.'
-    : '勾选左侧文件开始协作，或直接按 Ctrl+V 应用补丁 / 自动选文件';
+  const sub = t(ro ? 'welcomeAIReadonly' : 'welcomeAI');
   const cards = [
     {
       title: isEn ? 'Collaboration Rules' : '交流设定',
@@ -1411,13 +1409,13 @@ function renderWelcomeHtml() {
             <line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>
           </svg>
           <div class="welcome-title">${escapeHtml(proj)}</div>
-          <div class="welcome-sub">${escapeHtml(sub)}</div>
+          <div class="welcome-sub">${escapeHtml(sub)}<br>${escapeHtml(t('welcomeShareTab'))}</div>
         </div>
         <div class="welcome-grid">${cardsHtml}</div>
         <div class="welcome-shortcuts">
-          <span><span class="welcome-kbd">Ctrl+V</span> ${escapeHtml(isEn ? 'Apply Patch / Select' : '应用补丁 / 选文件')}</span>
+          <span><span class="welcome-kbd">Ctrl+V</span> ${escapeHtml(ro ? (isEn ? 'Select Files' : '选文件') : (isEn ? 'Apply Patch / Select' : '应用补丁 / 选文件'))}</span>
           <span><span class="welcome-kbd">Ctrl+K</span> ${escapeHtml(isEn ? 'Commands' : '命令面板')}</span>
-          <span><span class="welcome-kbd">Ctrl+S</span> ${escapeHtml(isEn ? 'Save Inline Edit' : '保存行内编辑')}</span>
+          ${ro ? '' : `<span><span class="welcome-kbd">Ctrl+S</span> ${escapeHtml(isEn ? 'Save Inline Edit' : '保存行内编辑')}</span>`}
         </div>
       </div>
     </div>
