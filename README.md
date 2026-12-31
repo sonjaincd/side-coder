@@ -57,6 +57,12 @@ python side_server.py --name my-app --stop  # Stop project server
 python side_server.py --hub --stop          # Stop Hub
 ```
 
+### Start with a request
+
+Open a project in the Hub and share the **workbench tab** with Gemini in Chrome or Copilot in Edge. Try asking “Add a dark mode toggle to the home page.”
+
+The workbench includes a **built-in AI collaboration protocol** and the project tree. You can leave the protocol out of sight. It tells the AI how to request files and format patches, so you don’t have to teach it how Side Coder works. Copy the AI’s `SELECT` block or patch back to the workbench to continue.
+
 ## Command Palette (`/` or `Ctrl+K`)
 
 | Command | Description |
@@ -123,6 +129,12 @@ python side_server.py --list                # 查看已注册项目与端口
 python side_server.py --name my-app --stop  # 停止单个项目
 python side_server.py --hub --stop          # 停止 Hub
 ```
+
+#### 直接说你想做什么
+
+在 Hub 中打开项目，把**工作台标签页**分享给 Chrome 的 Gemini 或 Edge 的 Copilot，就可以直接提需求，比如「帮我给首页加个深色模式切换按钮」。
+
+工作台内置了 **AI 交互协议**和项目目录树。协议默认隐藏，侧栏 AI 可以从页面中读取选取文件和生成补丁的规则。你不用先教它怎么用 Side Coder，等它给出 `SELECT` 指令或补丁，复制回工作台即可。
 
 ### 常用命令速查（按 `/` 或 `Ctrl+K`）
 
