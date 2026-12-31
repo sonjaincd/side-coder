@@ -127,6 +127,7 @@
   "welcomeAI": "Built-in instructions tell your sidebar AI how to request files and format patches.",
   "welcomeAIReadonly": "In read-only mode, built-in instructions guide your sidebar AI through file selection and code review.",
   "welcomeShareTab": "Share this tab with your sidebar AI and tell it what you need.",
+  "welcomeClipHint": "Clipboard Watch is on by default in Prompt mode. Copy an AI command and confirm it in the floating bar. No need to press Ctrl+V.",
   "protoTitle": "AI Collaboration Protocol & Quick Reference",
   "protoSub": " (Keep expanded before AI edits)",
   "protoSubCollapsed": " (Developing \"{project}\", standalone delivery · [For AI] Ask the user to click \"Expand\" if you have not read the full protocol)",

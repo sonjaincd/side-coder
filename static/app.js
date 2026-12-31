@@ -1417,6 +1417,7 @@ function renderWelcomeHtml() {
           <span><span class="welcome-kbd">Ctrl+K</span> ${escapeHtml(isEn ? 'Commands' : '命令面板')}</span>
           ${ro ? '' : `<span><span class="welcome-kbd">Ctrl+S</span> ${escapeHtml(isEn ? 'Save Inline Edit' : '保存行内编辑')}</span>`}
         </div>
+        <div class="welcome-sub welcome-clip-hint">${escapeHtml(t('welcomeClipHint'))}</div>
       </div>
     </div>
   `;

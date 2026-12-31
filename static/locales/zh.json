@@ -127,6 +127,7 @@
   "welcomeAI": "工作台内置 AI 交互指令，告诉侧栏 AI 如何选取文件、生成补丁。",
   "welcomeAIReadonly": "工作台内置 AI 交互指令，帮助侧栏 AI 选取文件、分析代码。当前为只读模式。",
   "welcomeShareTab": "把当前标签页分享给侧栏 AI，直接说出你的需求即可。",
+  "welcomeClipHint": "剪贴板感应默认开启，采用「逐次确认」模式。复制 AI 指令后，点击工作台浮动条确认即可，无需按 Ctrl+V。",
   "protoTitle": "AI 协作协议与能力速查",
   "protoSub": "（修改代码前请保持展开，便于 AI 读取）",
   "protoSubCollapsed": "（开发中：「{project}」，默认独立交付 · 【给 AI】未读完整协议请先请用户点击右侧「展开」）",

@@ -127,6 +127,7 @@ main.proto-peek .proto-layer { z-index: 60; }
 .welcome-logo { opacity: 0.9; }
 .welcome-title { font-size: 20px; font-weight: 600; color: #e6e6e6; letter-spacing: 0.01em; }
 .welcome-sub { font-size: 13px; color: #8c8c8c; line-height: 1.5; }
+.welcome-clip-hint { text-align: center; text-wrap: balance; }
 .welcome-grid { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .welcome-card { display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; border-radius: 8px; border: 1px solid #303033; background: #252526; color: #d4d4d4; text-align: left; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease; }
 .welcome-card:hover { background: #2c2d30; border-color: var(--sc-accent, #0e639c); transform: translateY(-1px); }
