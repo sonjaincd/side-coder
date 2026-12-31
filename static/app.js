@@ -1462,13 +1462,16 @@ function buildAsciiTree(files, dirs) {
 }
 
 function renderProjectTree() {
+  const treeText = buildAsciiTree(allFiles, allDirs);
+  const statsText = t('treeStats', { files: allFiles.length, dirs: allDirs.length });
   const bodyEl = document.getElementById('project-tree-body');
   const statsEl = document.getElementById('tree-stats');
-  if (!bodyEl) return;
-  bodyEl.textContent = buildAsciiTree(allFiles, allDirs);
-  if (statsEl) {
-    statsEl.textContent = t('treeStats', { files: allFiles.length, dirs: allDirs.length });
-  }
+  if (bodyEl) bodyEl.textContent = treeText;
+  if (statsEl) statsEl.textContent = statsText;
+  const protoBodyEl = document.getElementById('proto-tree-body');
+  const protoStatsEl = document.getElementById('proto-tree-stats');
+  if (protoBodyEl) protoBodyEl.textContent = treeText;
+  if (protoStatsEl) protoStatsEl.textContent = statsText;
 }
 
 function toggleProjectTree() {
