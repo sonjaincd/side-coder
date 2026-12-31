@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Side Coder — 12s Promo Demo</title>
+<style>
+  :root {
+    --bg: #f3f0e8;
+    --ink: #1b1917;
+    --muted: #6f6a62;
+    --accent: #d95d39;
+    --teal: #10b981;
+    --teal-dark: #059669;
+    --coral: #f97316;
+    --win-bg: #16181d;
+    --win-panel: #1e2128;
+    --win-border: #2c313c;
+    --side-bg: #ffffff;
+    --side-border: #e5e7eb;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #141414;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* 顶部录屏控制条（画布外，可隐藏） */
+  .controls {
+    position: fixed;
+    top: 14px;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(24, 24, 27, 0.88);
+    backdrop-filter: blur(10px);
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #e4e4e7;
+    font-size: 12px;
+    transition: opacity 0.25s, transform 0.25s;
+  }
+  .controls.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-12px);
+  }
+  .controls button {
+    background: rgba(255,255,255,0.08);
+    color: #f4f4f5;
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.15s;
+  }
+  .controls button:hover { background: rgba(255,255,255,0.18); }
+  .controls button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .controls .sep { width: 1px; height: 14px; background: rgba(255,255,255,0.16); }
+
+  /* 16:9 主舞台 */
+  .stage-wrap {
+    width: min(96vw, 1280px);
+    aspect-ratio: 16 / 9;
+    position: relative;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0,0,0,0.45);
+    background: var(--bg);
+  }
+
+  .stage {
+    width: 1280px;
+    height: 720px;
+    transform-origin: top left;
+    background: radial-gradient(circle at 12% 18%, #faf8f3 0%, #f1ede3 65%, #e8e3d6 100%);
+    display: grid;
+    grid-template-columns: 400px 1fr;
+    padding: 46px 50px 56px 54px;
+    gap: 36px;
+    position: relative;
+  }
+
+  /* 左侧文案区（DeskDive 风格） */
+  .left-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px 0 6px;
+    position: relative;
+    z-index: 2;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 19px;
+    color: var(--ink);
+    letter-spacing: -0.02em;
+  }
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--accent);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    box-shadow: 0 4px 12px rgba(217, 93, 57, 0.32);
+  }
+
+  .copy-slot {
+    position: relative;
+    min-height: 250px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .headline {
+    font-size: 52px;
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    color: var(--ink);
+    margin-bottom: 22px;
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  .headline .accent { color: var(--accent); }
+  .headline.zh {
+    font-size: 46px;
+    line-height: 1.22;
+    letter-spacing: -0.02em;
+  }
+
+  .subcopy {
+    font-size: 17px;
+    line-height: 1.55;
+    color: var(--muted);
+    max-width: 330px;
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+
+  .fade-out {
+    opacity: 0 !important;
+    transform: translateY(10px) !important;
+  }
+
+  .meta-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #847e74;
+    font-weight: 500;
+  }
+  .meta-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--teal);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  }
+
+  /* 右侧完整浏览器窗口 */
+  .right-col {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  .browser-frame {
+    width: 100%;
+    height: 572px;
+    border-radius: 14px;
+    background: var(--win-bg);
+    box-shadow:
+      0 24px 60px rgba(27, 25, 23, 0.22),
+      0 2px 8px rgba(27, 25, 23, 0.08),
+      0 0 0 1px rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* 浏览器顶栏 */
+  .chrome-bar {
+    height: 38px;
+    background: #111317;
+    border-bottom: 1px solid #232730;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .traffic { display: flex; gap: 7px; }
+  .traffic span { width: 10px; height: 10px; border-radius: 50%; }
+  .traffic span:nth-child(1) { background: #ff5f56; }
+  .traffic span:nth-child(2) { background: #ffbd2e; }
+  .traffic span:nth-child(3) { background: #27c93f; }
+
+  .url-pill {
+    flex: 1;
+    max-width: 340px;
+    height: 24px;
+    background: #1d2028;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #9ca3af;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .url-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
+
+  .share-badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.16);
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    padding: 3px 9px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .share-badge .pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #60a5fa;
+    animation: pulse 1.6s infinite;
+  }
+
+  /* 双栏主体：左 Side Coder + 右 Chrome 侧栏 AI */
+  .browser-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 278px;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* 左侧 Side Coder 工作台 */
+  .workbench {
+    display: flex;
+    flex-direction: column;
+    background: #16181d;
+    border-right: 1px solid #262a34;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .wb-header {
+    height: 36px;
+    background: #1b1e25;
+    border-bottom: 1px solid #262a34;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 12px;
+    color: #d1d5db;
+  }
+  .wb-title { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .wb-pill {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(16, 185, 129, 0.14);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+  }
+
+  .wb-main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 126px 1fr;
+    min-height: 0;
+  }
+
+  .file-tree {
+    background: #13151a;
+    border-right: 1px solid #232730;
+    padding: 10px 8px;
+    font-size: 11.5px;
+    color: #9ca3af;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tree-item {
+    padding: 4px 6px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .tree-item.active {
+    background: rgba(217, 93, 57, 0.16);
+    color: #f3f4f6;
+    font-weight: 600;
+  }
+  .tree-check {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    border: 1px solid #4b5563;
+    display: inline-grid;
+    place-items: center;
+    font-size: 8px;
+  }
+  .tree-item.active .tree-check {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .code-pane {
+    padding: 14px 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.75;
+    color: #d1d5db;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .code-lines { display: flex; flex-direction: column; gap: 1px; }
+  .line {
+    display: flex;
+    gap: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    transition: background 0.3s, color 0.3s;
+  }
+  .ln { color: #4b5563; width: 14px; text-align: right; user-select: none; }
+  .kw { color: #c084fc; }
+  .fn { color: #60a5fa; }
+  .str { color: #fbbf24; }
+  .prop { color: #93c5fd; }
+
+  .line.diff-old {
+    background: rgba(239, 68, 68, 0.18);
+    text-decoration: line-through;
+    opacity: 0.6;
+  }
+  .line.diff-new {
+    background: rgba(16, 185, 129, 0.22);
+    box-shadow: inset 2px 0 0 #10b981;
+  }
+
+  /* 迷你实时预览卡片（治好 Codex 的穿帮梗） */
+  .live-preview {
+    margin-top: 12px;
+    background: #1d2028;
+    border: 1px solid #2b303b;
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .preview-label {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11px;
+    color: #9ca3af;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .preview-label strong { color: #f3f4f6; font-size: 12.5px; }
+  .demo-btn {
+    padding: 7px 16px;
+    border-radius: 8px;
+    border: none;
+    font-weight: 700;
+    font-size: 12px;
+    color: #fff;
+    background: var(--coral);
+    box-shadow: 0 6px 16px rgba(249, 115, 22, 0.35);
+    transition: background 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                transform 0.25s;
+  }
+  .demo-btn.patched {
+    background: var(--teal);
+    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.42);
+    transform: scale(1.06);
+  }
+
+  /* Ultra 直写顶部浮动提示（不遮挡底部预览按钮） */
+  .ultra-toast {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 44px;
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.5);
+    backdrop-filter: blur(10px);
+    color: #a7f3d0;
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transform: translateY(-10px);
+    transition: opacity 0.3s, transform 0.3s;
+    z-index: 5;
+  }
+  .ultra-toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  /* 右侧 Chrome AI 侧边栏 */
+  .ai-sidebar {
+    background: var(--side-bg);
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+    position: relative;
+  }
+  .ai-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--side-border);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #111827;
+  }
+  .ai-head-left { display: flex; align-items: center; gap: 6px; }
+  .sparkle {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #4285f4, #a855f7);
+    display: inline-block;
+  }
+  .ai-tag {
+    font-size: 10px;
+    color: #4b5563;
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 600;
+  }
+
+  .msg-user {
+    align-self: flex-end;
+    background: #eef2ff;
+    color: #1e293b;
+    padding: 8px 10px;
+    border-radius: 10px 10px 2px 10px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    max-width: 92%;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.35s, transform 0.35s;
+  }
+  .msg-user.show { opacity: 1; transform: translateY(0); }
+
+  .msg-ai {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity 0.4s, transform 0.4s;
+  }
+  .msg-ai.show { opacity: 1; transform: translateY(0); }
+  .msg-ai-text { font-size: 11.5px; color: #374151; line-height: 1.45; }
+
+  .patch-box {
+    background: #181a20;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #2b303b;
+  }
+  .patch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    background: #232730;
+    font-size: 10px;
+    color: #9ca3af;
+  }
+  .copy-btn {
+    background: #374151;
+    color: #f9fafb;
+    border: none;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    transition: background 0.2s, transform 0.15s;
+  }
+  .copy-btn.clicked {
+    background: var(--teal);
+    transform: scale(0.94);
+  }
+  .patch-code {
+    padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    line-height: 1.5;
+    color: #e5e7eb;
+    white-space: pre;
+  }
+  .patch-code .del { color: #f87171; }
+  .patch-code .add { color: #34d399; }
+
+  /* 模拟光标 */
+  .cursor {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    z-index: 30;
+    pointer-events: none;
+    left: 640px;
+    top: 420px;
+    opacity: 0;
+    transition: left 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+                top 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 0.25s;
+  }
+  .cursor.show { opacity: 1; }
+  .cursor-ripple {
+    position: absolute;
+    left: -6px;
+    top: -6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  .cursor.clicking .cursor-ripple {
+    animation: ripple 0.55s ease-out;
+  }
+
+  /* 第 3 幕收尾微卡片 */
+  .end-card {
+    position: absolute;
+    inset: 38px 0 0 0;
+    background: rgba(22, 24, 29, 0.82);
+    backdrop-filter: blur(8px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.5s ease;
+    z-index: 20;
+  }
+  .end-card.show { opacity: 1; }
+  .end-badge {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--teal);
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    padding: 4px 12px;
+    border-radius: 999px;
+  }
+  .end-title {
+    font-size: 36px;
+    font-weight: 800;
+    color: #fff;
+    letter-spacing: -0.03em;
+  }
+  .end-sub {
+    font-size: 15px;
+    color: #d1d5db;
+  }
+  .end-repo {
+    margin-top: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #f3f4f6;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.16);
+    padding: 7px 16px;
+    border-radius: 8px;
+  }
+
+  /* 底部 DeskDive 同款极简进度条 */
+  .progress-footer {
+    position: absolute;
+    left: 54px;
+    right: 50px;
+    bottom: 22px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .progress-track {
+    flex: 1;
+    height: 3px;
+    background: rgba(27, 25, 23, 0.12);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 999px;
+  }
+  .step-counter {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    min-width: 54px;
+    text-align: right;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+  }
+  @keyframes ripple {
+    0% { opacity: 0.9; transform: scale(0.4); }
+    100% { opacity: 0; transform: scale(1.9); }
+  }
+</style>
+</head>
+<body>
+
+<div class="controls" id="controls">
+  <button id="btn-play" onclick="togglePlay()">⏸ Pause</button>
+  <button onclick="restart()">↺ Replay</button>
+  <div class="sep"></div>
+  <button id="btn-s1" onclick="jumpScene(0)">01</button>
+  <button id="btn-s2" onclick="jumpScene(1)">02</button>
+  <button id="btn-s3" onclick="jumpScene(2)">03</button>
+  <div class="sep"></div>
+  <button id="btn-lang" onclick="toggleLang()">中文</button>
+  <button onclick="hideControls()">Hide Bar (H)</button>
+</div>
+
+<div class="stage-wrap" id="stage-wrap">
+  <div class="stage" id="stage">
+    <!-- 左侧文案区 -->
+    <div class="left-col">
+      <div class="brand">
+        <img src="../brand/side-coder.svg" alt="Side Coder" style="width:26px;height:26px;border-radius:6px;display:block;" />
+        <span>Side Coder</span>
+      </div>
+
+      <div class="copy-slot">
+        <h1 class="headline" id="headline">Share tab.<br/>Just <span class="accent">ask.</span></h1>
+        <p class="subcopy" id="subcopy">Side Coder exposes your local files &amp; tree directly to Chrome's AI sidebar.</p>
+      </div>
+
+      <div class="meta-tag">
+        <span class="meta-dot"></span>
+        <span id="meta-text">Local-first · Browser AI Sidebar</span>
+      </div>
+    </div>
+
+    <!-- 右侧完整双栏浏览器 -->
+    <div class="right-col">
+      <div class="browser-frame">
+        <div class="chrome-bar">
+          <div class="traffic"><span></span><span></span><span></span></div>
+          <div class="url-pill"><span class="dot"></span>127.0.0.1:50000</div>
+          <div class="share-badge"><span class="pulse"></span><span id="share-label">Tab shared with Gemini</span></div>
+        </div>
+
+        <div class="browser-body">
+          <!-- 左：Side Coder 工作台 -->
+          <div class="workbench">
+            <div class="wb-header">
+              <div class="wb-title">side-coder</div>
+              <div class="wb-pill" id="ultra-pill">Ultra Auto-Write</div>
+            </div>
+            <div class="wb-main">
+              <div class="file-tree">
+                <div class="tree-item">▾ src/</div>
+                <div class="tree-item active"><span class="tree-check">✓</span> app.js</div>
+                <div class="tree-item"><span class="tree-check"></span> style.css</div>
+                <div class="tree-item"><span class="tree-check"></span> index.html</div>
+              </div>
+              <div class="code-pane">
+                <div class="code-lines">
+                  <div class="line"><span class="ln">1</span><span><span class="kw">const</span> btn = document.<span class="fn">querySelector</span>(<span class="str">'.play'</span>);</span></div>
+                  <div class="line"><span class="ln">2</span><span><span class="kw">const</span> config = {</span></div>
+                  <div class="line" id="line-old"><span class="ln">3</span><span>&nbsp;&nbsp;<span class="prop">theme</span>: <span class="str">"coral"</span>,</span></div>
+                  <div class="line diff-new" id="line-new" style="display:none;"><span class="ln">3</span><span>&nbsp;&nbsp;<span class="prop">theme</span>: <span class="str">"teal"</span>,</span></div>
+                  <div class="line"><span class="ln">4</span><span>&nbsp;&nbsp;<span class="prop">label</span>: <span class="str">"Play Demo"</span></span></div>
+                  <div class="line"><span class="ln">5</span><span>};</span></div>
+                </div>
+
+                <div class="live-preview">
+                  <div class="preview-label">
+                    <span id="preview-kicker">LIVE PREVIEW</span>
+                    <strong id="preview-state">theme: "coral"</strong>
+                  </div>
+                  <button class="demo-btn" id="demo-btn">▶ Play Demo</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ultra-toast" id="ultra-toast">
+              <span id="toast-text">✓ Clipboard patch applied to src/app.js</span>
+              <span>Undo</span>
+            </div>
+          </div>
+
+          <!-- 右：Chrome AI 侧边栏 -->
+          <div class="ai-sidebar">
+            <div class="ai-head">
+              <div class="ai-head-left"><span class="sparkle"></span> Gemini</div>
+              <span class="ai-tag">Sidebar</span>
+            </div>
+
+            <div class="msg-user" id="msg-user">Switch the Play button theme to teal.</div>
+
+            <div class="msg-ai" id="msg-ai">
+              <div class="msg-ai-text" id="msg-ai-text">Sure — here is the patch for <strong>src/app.js</strong>:</div>
+              <div class="patch-box">
+                <div class="patch-bar">
+                  <span>PATCH · src/app.js</span>
+                  <button class="copy-btn" id="copy-btn">Copy</button>
+                </div>
+                <div class="patch-code">FILE: src/app.js
+MODE: PATCH
+<span class="del">- theme: "coral",</span>
+<span class="add">+ theme: "teal",</span>
+=== END ===</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模拟光标 -->
+          <div class="cursor" id="cursor">
+            <div class="cursor-ripple"></div>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#111827" stroke="#ffffff" stroke-width="1.8">
+              <path d="M5 3l14 9-6.2 1.8L10 20 5 3z"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 第 3 幕收尾定格卡片 -->
+        <div class="end-card" id="end-card">
+          <div class="end-badge" id="end-badge">Zero API Key · Local-First</div>
+          <div class="end-title">Side Coder</div>
+          <div class="end-sub" id="end-sub">Use your AI chat quota to code locally. No API key required.</div>
+          <div class="end-repo">github.com/sonjaincd/side-coder</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部极简进度条 -->
+    <div class="progress-footer">
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="step-counter" id="step-counter">01 / 03</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const DURATION = 12000; // 12 秒一轮，3 幕各 4 秒
+  let lang = 'en';
+  let playing = true;
+  let elapsed = 0;
+  let lastTs = performance.now();
+  let currentScene = -1;
+
+  const COPY = {
+    en: {
+      meta: 'Local-first · Browser AI Sidebar',
+      share: 'Tab shared with Gemini',
+      ultra: 'Ultra Auto-Write',
+      userMsg: 'Switch the Play button theme to teal.',
+      aiMsg: 'Sure — here is the patch for <strong>src/app.js</strong>:',
+      toast: '✓ Clipboard patch applied to src/app.js',
+      endBadge: 'Zero API Key · Local-First',
+      endSub: 'Use your AI chat quota to code locally. Works with Chrome Gemini & Edge Copilot.',
+      scenes: [
+        {
+          headline: 'Code with your<br/><span class="accent">chat quota.</span>',
+          sub: 'Share your local workbench tab with Chrome Gemini or Edge Copilot — no API key needed.'
+        },
+        {
+          headline: 'One click.<br/><span class="accent">Auto-patched.</span>',
+          sub: 'Copy the AI patch. Side Coder auto-detects it for instant diff preview or direct write.'
+        },
+        {
+          headline: 'Zero setup.<br/><span class="accent">100% local.</span>',
+          sub: 'No extensions, no MCP, no tunnels. Pure Python &amp; browser — your code stays on disk.'
+        }
+      ]
+    },
+    zh: {
+      meta: '纯本地运行 · Chrome Gemini / Edge Copilot',
+      share: '已共享给 Gemini 侧栏',
+      ultra: 'Ultra 自动直写',
+      userMsg: '把 Play 按钮的主题改成青绿色 teal。',
+      aiMsg: '好的，这是 <strong>src/app.js</strong> 的修改补丁：',
+      toast: '✓ 剪贴板已感应并自动写入 src/app.js',
+      endBadge: '无需 API Key · 纯本地工作台',
+      endSub: '用浏览器 AI 聊天额度实现编程 Token 自由。',
+      scenes: [
+        {
+          headline: '用聊天额度，<br/>直接<span class="accent">写本地代码。</span>',
+          sub: '共享标签页给 Chrome Gemini 或 Edge Copilot，无需配置任何 API Key。'
+        },
+        {
+          headline: '一点复制，<br/><span class="accent">自动落盘。</span>',
+          sub: '剪贴板自动感应补丁，支持红绿 Diff 预览或 Ultra 免确认直写。'
+        },
+        {
+          headline: '零扩展零依赖，<br/><span class="accent">代码留在本地。</span>',
+          sub: '无需插件、MCP 或公网穿透，打开浏览器就能和侧栏 AI 结对编程。'
+        }
+      ]
+    }
+  };
+
+  function fitStage() {
+    const wrap = document.getElementById('stage-wrap');
+    const stage = document.getElementById('stage');
+    const scale = wrap.clientWidth / 1280;
+    stage.style.transform = `scale(${scale})`;
+  }
+  window.addEventListener('resize', fitStage);
+  fitStage();
+
+  function applyStaticLang() {
+    const c = COPY[lang];
+    document.getElementById('meta-text').textContent = c.meta;
+    document.getElementById('share-label').textContent = c.share;
+    document.getElementById('ultra-pill').textContent = c.ultra;
+    document.getElementById('msg-user').textContent = c.userMsg;
+    document.getElementById('msg-ai-text').innerHTML = c.aiMsg;
+    document.getElementById('toast-text').textContent = c.toast;
+    document.getElementById('end-badge').textContent = c.endBadge;
+    document.getElementById('end-sub').textContent = c.endSub;
+    document.getElementById('btn-lang').textContent = lang === 'en' ? '中文' : 'EN';
+    updateHeadline(currentScene < 0 ? 0 : currentScene, true);
+  }
+
+  function updateHeadline(idx, instant = false) {
+    const hl = document.getElementById('headline');
+    const sub = document.getElementById('subcopy');
+    const s = COPY[lang].scenes[idx];
+    hl.classList.toggle('zh', lang === 'zh');
+    if (instant) {
+      hl.innerHTML = s.headline;
+      sub.innerHTML = s.sub;
+      return;
+    }
+    hl.classList.add('fade-out');
+    sub.classList.add('fade-out');
+    setTimeout(() => {
+      hl.innerHTML = s.headline;
+      sub.innerHTML = s.sub;
+      hl.classList.remove('fade-out');
+      sub.classList.remove('fade-out');
+    }, 180);
+  }
+
+  function renderAt(ms) {
+    const t = ms % DURATION;
+    const pct = (t / DURATION) * 100;
+    document.getElementById('progress-fill').style.width = pct + '%';
+
+    const scene = t < 4000 ? 0 : (t < 8000 ? 1 : 2);
+    if (scene !== currentScene) {
+      currentScene = scene;
+      document.getElementById('step-counter').textContent = `0${scene + 1} / 03`;
+      updateHeadline(scene);
+      [0, 1, 2].forEach(i => {
+        document.getElementById(`btn-s${i + 1}`).classList.toggle('active', i === scene);
+      });
+    }
+
+    // 精确时间轴状态驱动
+    const msgUser = document.getElementById('msg-user');
+    const msgAi = document.getElementById('msg-ai');
+    const cursor = document.getElementById('cursor');
+    const copyBtn = document.getElementById('copy-btn');
+    const lineOld = document.getElementById('line-old');
+    const lineNew = document.getElementById('line-new');
+    const toast = document.getElementById('ultra-toast');
+    const demoBtn = document.getElementById('demo-btn');
+    const previewState = document.getElementById('preview-state');
+    const endCard = document.getElementById('end-card');
+
+    // 0.4s 出现用户提问，1.4s 出现 AI 补丁
+    msgUser.classList.toggle('show', t >= 400);
+    msgAi.classList.toggle('show', t >= 1400);
+
+    // 4.2s 光标出现并滑向 Copy 按钮（右侧坐标约 left: 682, top: 204）
+    const showCursor = t >= 4100 && t < 7600;
+    cursor.classList.toggle('show', showCursor);
+    if (t < 4300) {
+      cursor.style.left = '610px';
+      cursor.style.top = '390px';
+    } else {
+      cursor.style.left = '692px';
+      cursor.style.top = '196px';
+    }
+
+    // 5.2s 点击 Copy
+    const clicked = t >= 5200;
+    cursor.classList.toggle('clicking', t >= 5200 && t < 5800);
+    copyBtn.classList.toggle('clicked', clicked && t < 7800);
+    copyBtn.textContent = (clicked && t < 7800) ? 'Copied ✓' : 'Copy';
+
+    // 5.7s 左侧工作台自动应用补丁 + Diff 闪烁 + 预览按钮变青绿色
+    const patched = t >= 5700;
+    if (patched) {
+      lineOld.classList.add('diff-old');
+      lineNew.style.display = 'flex';
+      toast.classList.toggle('show', t >= 5700 && t < 9300);
+      demoBtn.classList.add('patched');
+      previewState.textContent = 'theme: "teal"';
+    } else {
+      lineOld.classList.remove('diff-old');
+      lineNew.style.display = 'none';
+      toast.classList.remove('show');
+      demoBtn.classList.remove('patched');
+      previewState.textContent = 'theme: "coral"';
+    }
+
+    // 9.4s - 12.0s 收尾品牌卡片定格
+    endCard.classList.toggle('show', t >= 9400);
+  }
+
+  function loop(now) {
+    const dt = now - lastTs;
+    lastTs = now;
+    if (playing) {
+      elapsed = (elapsed + dt) % DURATION;
+      renderAt(elapsed);
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function togglePlay() {
+    playing = !playing;
+    document.getElementById('btn-play').textContent = playing ? '⏸ Pause' : '▶ Play';
+  }
+  function restart() {
+    elapsed = 0;
+    playing = true;
+    document.getElementById('btn-play').textContent = '⏸ Pause';
+    renderAt(0);
+  }
+  function jumpScene(idx) {
+    elapsed = idx * 4000 + 50;
+    renderAt(elapsed);
+  }
+  function toggleLang() {
+    lang = lang === 'en' ? 'zh' : 'en';
+    applyStaticLang();
+  }
+  function hideControls() {
+    document.getElementById('controls').classList.add('hidden');
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'h' || e.key === 'H') {
+      document.getElementById('controls').classList.toggle('hidden');
+    } else if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+
+  applyStaticLang();
+  renderAt(0);
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>

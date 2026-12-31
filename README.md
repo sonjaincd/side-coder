@@ -20,7 +20,7 @@
 
 ## Demo
 
-https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
+https://github.com/user-attachments/assets/b6553ba0-3408-40ef-bf64-920a902acd34
 
 ### Screenshots
 
@@ -95,7 +95,7 @@ Your sidebar AI can automatically read the **built-in instructions** when you sh
 
 ### 演示视频
 
-[https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb](https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb)
+https://github.com/user-attachments/assets/376aff9b-ded1-4a6a-864a-e844987d0ab6
 
 #### 界面截图
 
