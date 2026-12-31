@@ -59,9 +59,11 @@ python side_server.py --hub --stop          # Stop Hub
 
 ### Start with a request
 
-Open a project in the Hub and share the **workbench tab** with Gemini in Chrome or Copilot in Edge. Try asking “Add a dark mode toggle to the home page.”
+Your sidebar AI can automatically read the **built-in instructions** when you share the workbench tab. You don’t need to explain how to use Side Coder.
 
-The workbench includes a **built-in AI collaboration protocol** and the project tree. You can leave the protocol out of sight. It tells the AI how to request files and format patches, so you don’t have to teach it how Side Coder works. Copy the AI’s `SELECT` block or patch back to the workbench to continue.
+1. Open a project in the Hub and share the **workbench tab** with Gemini in Chrome or Copilot in Edge.
+2. Ask for what you want. For example, “Add a dark mode toggle to the home page.”
+3. Copy the AI’s `SELECT` block or patch. By default, Clipboard Watch prompts you with a floating bar in the workbench. Click to select files or preview a patch. No need to press `Ctrl+V`.
 
 ## Command Palette (`/` or `Ctrl+K`)
 
@@ -132,9 +134,11 @@ python side_server.py --hub --stop          # 停止 Hub
 
 #### 直接说你想做什么
 
-在 Hub 中打开项目，把**工作台标签页**分享给 Chrome 的 Gemini 或 Edge 的 Copilot，就可以直接提需求，比如「帮我给首页加个深色模式切换按钮」。
+工作台已内置 **AI 交互指令**，侧栏 AI 可自动读取，无需手动说明操作方式。
 
-工作台内置了 **AI 交互协议**和项目目录树。协议默认隐藏，侧栏 AI 可以从页面中读取选取文件和生成补丁的规则。你不用先教它怎么用 Side Coder，等它给出 `SELECT` 指令或补丁，复制回工作台即可。
+1. 在 Hub 中打开项目，把**工作台标签页**分享给 Chrome 的 Gemini 或 Edge 的 Copilot。
+2. 直接说出你的需求，比如「帮我给首页加个深色模式切换按钮」。
+3. 复制 AI 给出的 `SELECT` 指令或补丁。剪贴板感应默认开启，采用「逐次确认」模式。点击工作台浮动条即可选取文件或预览补丁，无需按 `Ctrl+V`。
 
 ### 常用命令速查（按 `/` 或 `Ctrl+K`）
 
