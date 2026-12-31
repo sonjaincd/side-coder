@@ -61,41 +61,47 @@
   </aside>
   <div class="resizer" id="aside-resizer" title="拖拽调整宽度，双击恢复默认"></div>
   <main>
-    <div id="dup-tab-banner" style="display:none; margin-bottom:10px; padding:8px 12px; border-radius:6px; border:1px solid rgba(227,179,65,0.55); background:rgba(210,153,34,0.14); color:#e3b341; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px;">
-      <span id="dup-tab-text"></span>
-      <button type="button" class="secondary" style="padding:2px 8px; font-size:12px;" onclick="dismissDupTabBanner()" data-i18n="btnClose">关闭</button>
-    </div>
-    <div id="lang-banner" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(56,189,248,0.08); align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px;"></div>
-    <div class="proto-card">
-      <div class="proto-head">
-        <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span id="proto-sub" data-i18n="protoSub">（修改代码前请保持展开，便于 AI 读取）</span></span>
-        <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
-          <button class="secondary" id="proto-rules-btn" style="padding:2px 8px; font-size:12px;" onclick="openCustomRulesModal()" data-i18n="protoRulesBtn">交流设定</button>
-          <button class="secondary proto-toggle-btn" id="proto-toggle-btn" onclick="toggleProtocol()" title="收起" aria-label="收起"><svg class="ui-ico proto-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
+    <div class="proto-layer" id="proto-layer">
+      <div class="proto-card">
+        <div class="proto-head">
+          <span><strong data-i18n="protoTitle">AI 协作协议与能力速查</strong><span id="proto-sub" data-i18n="protoSub">（常驻底层，AI 始终可见）</span></span>
+          <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
+            <button class="secondary" id="proto-rules-btn" style="padding:2px 8px; font-size:12px;" onclick="openCustomRulesModal()" data-i18n="protoRulesBtn">交流设定</button>
+            <button id="proto-peek-close-btn" style="display:none; padding:2px 10px; font-size:12px;" onclick="toggleProtoPeek(false)">返回工作区</button>
+            <button class="secondary proto-toggle-btn" id="proto-toggle-btn" style="display:none;" onclick="toggleProtocol()" title="收起" aria-label="收起"><svg class="ui-ico proto-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
+          </div>
         </div>
+        <pre class="proto-body" id="proto-body"></pre>
+        <pre class="proto-body" id="proto-rules-pin" style="display:none; border-top:1px dashed rgba(128,128,128,0.28); padding-top:8px;"></pre>
       </div>
-      <pre class="proto-body" id="proto-body"></pre>
-      <pre class="proto-body" id="proto-rules-pin" style="display:none; border-top:1px dashed rgba(128,128,128,0.28); padding-top:8px;"></pre>
     </div>
-    <div id="run-card" class="run-card" style="display:none;">
-      <div class="run-head">
-        <div class="run-title-wrap">
-          <span id="run-badge" class="run-badge">RUN</span>
-          <span id="run-title" class="run-title"></span>
-          <span id="run-meta" class="muted"></span>
-        </div>
-        <div style="display:flex; gap:6px; flex-shrink:0;">
-          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-copy-ai-btn" data-i18n="runCopyAiBtn" onclick="copyAiFeedback()">复制给 AI</button>
-          <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-undo-btn" data-i18n="runUndoBtn" onclick="undoLastChange()">撤销上次补丁</button>
-          <button class="secondary" style="padding:3px 8px; font-size:12px;" id="run-rerun-btn" data-i18n="btnRerun" onclick="rerunLastAction()">重跑</button>
-          <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="btnCopy" onclick="copyRunOutput()">复制</button>
-          <button class="secondary" style="padding:3px 8px; font-size:12px;" onclick="closeRunCard()">×</button>
-        </div>
+    <div class="workspace-layer" id="workspace-layer">
+      <div id="dup-tab-banner" style="display:none; margin:10px 16px 0; padding:8px 12px; border-radius:6px; border:1px solid rgba(227,179,65,0.55); background:rgba(210,153,34,0.14); color:#e3b341; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; flex-shrink:0;">
+        <span id="dup-tab-text"></span>
+        <button type="button" class="secondary" style="padding:2px 8px; font-size:12px;" onclick="dismissDupTabBanner()" data-i18n="btnClose">关闭</button>
       </div>
-      <pre id="run-body" class="run-body"></pre>
-    </div>
-    <div id="code-view">
-      <p class="muted" data-i18n="emptyCodeHint">在左侧勾选 1 个或多个文件，这里会拼接展示完整代码，右侧 Gemini 侧栏即可直接读取。</p>
+      <div id="lang-banner" style="display:none; margin:10px 16px 0; padding:10px 12px; border-radius:6px; border:1px solid rgba(56,189,248,0.35); background:rgba(56,189,248,0.08); align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; flex-shrink:0;"></div>
+      <div id="code-view">
+        <div class="empty-code-wrap"><p class="muted" data-i18n="emptyCodeHint">在左侧勾选 1 个或多个文件，这里会拼接展示完整代码，右侧 Gemini 侧栏即可直接读取。</p></div>
+      </div>
+      <div id="run-card" class="run-card" style="display:none;">
+        <div class="run-head">
+          <div class="run-title-wrap" onclick="toggleRunCardBody()" title="点击展开或收起输出">
+            <span id="run-badge" class="run-badge">RUN</span>
+            <span id="run-title" class="run-title"></span>
+            <span id="run-meta" class="muted"></span>
+          </div>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-copy-ai-btn" data-i18n="runCopyAiBtn" onclick="copyAiFeedback()">复制给 AI</button>
+            <button class="secondary" style="padding:3px 8px; font-size:12px; display:none;" id="run-undo-btn" data-i18n="runUndoBtn" onclick="undoLastChange()">撤销上次补丁</button>
+            <button class="secondary" style="padding:3px 8px; font-size:12px;" id="run-rerun-btn" data-i18n="btnRerun" onclick="rerunLastAction()">重跑</button>
+            <button class="secondary" style="padding:3px 8px; font-size:12px;" data-i18n="btnCopy" onclick="copyRunOutput()">复制</button>
+            <button class="secondary" style="padding:3px 8px; font-size:12px;" id="run-toggle-btn" onclick="toggleRunCardBody()">收起</button>
+            <button class="secondary" style="padding:3px 8px; font-size:12px;" onclick="closeRunCard()">×</button>
+          </div>
+        </div>
+        <pre id="run-body" class="run-body"></pre>
+      </div>
     </div>
   </main>
 </div>
@@ -106,9 +112,10 @@
   </div>
   <div class="status-right">
     <button class="status-btn" id="clip-watch-btn" onclick="cycleClipWatchMode()" title="剪贴板感应模式（点击切换）"><span data-i18n="statusClipWatch">剪贴板感应</span><span id="clip-watch-mode-label" style="margin-left:4px; opacity:0.85;"></span></button>
-    <button class="status-btn" id="color-mode-btn" onclick="toggleColorMode()" title="切换白天/暗黑模式"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
+    <button class="status-btn" id="color-mode-btn" onclick="toggleColorMode()" title="切换白天/暗黑模式"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
     <button class="status-btn" id="msg-btn" onclick="openMsgModal()" data-i18n-title="tipMsg" title="查看历史通知消息"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
     <button class="status-btn" id="settings-btn" onclick="openSettingsModal()" data-i18n-title="tipSettings" title="设置（/settings）"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+    <button class="status-btn" id="status-rules-btn" onclick="openCustomRulesModal()" title="交流设定与 AI 协议"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span id="status-rules-label">协议/设定</span></button>
     <button class="status-btn" onclick="openHelpDoc('')" data-i18n-title="tipHelp" title="内置帮助文档（/help <主题>）"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span data-i18n="statusHelp">帮助</span></button>
   </div>
 </footer>
@@ -312,14 +319,15 @@
         </div>
         <div class="settings-row">
           <div class="settings-info">
-            <div class="settings-label" data-i18n="settingsSkipDeleteLabel">AI 删除文件免确认</div>
-            <div class="settings-desc" data-i18n="settingsSkipDeleteDesc">开启后，AI 发起的纯删除补丁将直接移入回收站，不再弹出确认框</div>
+            <div class="settings-label" data-i18n="settingsUltraLabel">Ultra 免确认直写</div>
+            <div class="settings-desc" data-i18n="settingsUltraDesc">开启后解锁状态栏 Ultra 档位；可选仅直写文本文档或全部文件</div>
           </div>
           <div class="settings-control">
-            <label class="status-switch">
-              <input type="checkbox" id="set-skip-delete-confirm" onchange="onSettingsSkipDeleteChange(this.checked)">
-              <span class="switch-track"><span class="switch-thumb"></span></span>
-            </label>
+            <select id="set-ultra-scope" class="settings-select" onchange="onSettingsUltraScopeChange(this.value)">
+              <option value="off">关闭</option>
+              <option value="docs">仅文本文档</option>
+              <option value="all">全部文件</option>
+            </select>
           </div>
         </div>
         <div class="settings-row settings-row-col">
@@ -452,10 +460,6 @@
       <div id="delete-confirm-desc" style="font-size:13px;"></div>
       <div id="delete-confirm-list" style="display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto;"></div>
       <div class="muted" style="font-size:12px;" data-i18n="deleteModalTrashNote">删除的文件会先备份并移入回收站，可随时通过「撤销」或 /trash 恢复。</div>
-      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; margin-top:2px; user-select:none;">
-        <input type="checkbox" id="delete-skip-confirm-cb" />
-        <span data-i18n="deleteModalSkipConfirm">以后纯删除操作不再提示，直接移入回收站</span>
-      </label>
     </div>
     <div class="modal-foot" style="justify-content:flex-end; gap:8px;">
       <button type="button" class="secondary" data-i18n="btnCancel" onclick="closeModal('delete-confirm-modal')">取消</button>

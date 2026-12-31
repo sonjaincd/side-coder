@@ -26,17 +26,17 @@ https://github.com/user-attachments/assets/01cd27bb-0289-433a-b3e5-7d121a3248bb
 
 | Workbench & Full-DOM Code View | Sidebar AI Collaboration & Diff Preview |
 | :---: | :---: |
-| ![Workbench](docs/screenshots/2026-12-26%20234853.webp) | ![AI Diff Preview](docs/screenshots/2026-12-26%20195001.webp) |
+| ![Workbench](docs/screenshots/2026-12-30%20213718.webp) | ![AI Diff Preview](docs/screenshots/2026-12-26%20195001.webp) |
 | **Hub Launcher & Project Themes** | **Dev Server & Ask AI Setup** |
 | ![Hub Launcher](docs/screenshots/2026-12-26%20205204.webp) | ![Dev Server & Ask AI](docs/screenshots/2026-12-26%20205142.webp) |
 | **Light Mode Matching Browser Sidebar** | **Dev Server Script Guard & Ask AI** |
-| ![Light Mode](docs/screenshots/2026-12-26%20200349.webp) | ![Dev Server Notice](docs/screenshots/2026-12-26%20204638.webp) |
+| ![Light Mode](docs/screenshots/2026-12-30%20213809.webp) | ![Dev Server Notice](docs/screenshots/2026-12-26%20204638.webp) |
 
 ## At a Glance
 
-- **Full-DOM Reading**: No virtual scrolling—sidebar AI reads complete multi-file source code, directory trees, and runtime errors directly from the page.
-- **One-Click Patch Loop**: Copy an AI patch or `SELECT` block → clipboard watch (Auto / Prompt / Off, or `Ctrl+V`) with auto-receipts → colorized diff preview → atomic apply.
-- **Safety First**: Runs strictly on `127.0.0.1` with random `SESSION_TOKEN`; every change requires human approval, checks hash conflicts, auto-backs up (`.code_desk_bak/`), and supports one-click `/undo`.
+- **Full-DOM Reading & Stacked Tabs**: No virtual scrolling—browse clean VS Code-style tabs while the sidebar AI reads all selected files, directory trees, runtime errors, and the always-on protocol layer underneath.
+- **One-Click Patch Loop**: Copy an AI patch or `SELECT` block → clipboard watch (Auto / Prompt / Off, or opt-in **Ultra Direct Apply** for docs or all files) with auto-receipts → colorized diff preview → atomic apply.
+- **Safety First**: Runs strictly on `127.0.0.1` with random `SESSION_TOKEN`; deletes, warnings, unselected files, and unsaved drafts always require human approval, with hash conflict checks, auto-backups (`.code_desk_bak/`), and one-click `/undo`.
 - **Zero Dependencies**: Pure Python 3.10+ standard library + vanilla HTML/CSS/JS, with a Hub launcher (`:49999`), project color themes, Dev Server manager, Git helper, and bilingual UI (`/lang`).
 
 ## Quick Start
@@ -93,17 +93,17 @@ python side_server.py --hub --stop          # Stop Hub
 
 | 工作台全景与完整 DOM 代码视图 | 侧栏 AI 协作与 Diff 变更预览 |
 | :---: | :---: |
-| ![工作台全景](docs/screenshots/2026-12-26%20234853.webp) | ![AI 协作与 Diff 预览](docs/screenshots/2026-12-26%20195001.webp) |
+| ![工作台全景](docs/screenshots/2026-12-30%20213718.webp) | ![AI 协作与 Diff 预览](docs/screenshots/2026-12-26%20195001.webp) |
 | **Hub 总控台与项目主题配色** | **常驻服务管理与 Ask AI 配置** |
 | ![Hub 总控台](docs/screenshots/2026-12-26%20205204.webp) | ![Dev Server 与 AI 联动](docs/screenshots/2026-12-26%20205142.webp) |
 | **与侧边栏融为一体的白天模式** | **命令行防踩坑提醒与 Ask AI** |
-| ![白天模式](docs/screenshots/2026-12-26%20200349.webp) | ![命令行防踩坑提醒](docs/screenshots/2026-12-26%20204638.webp) |
+| ![白天模式](docs/screenshots/2026-12-30%20213809.webp) | ![命令行防踩坑提醒](docs/screenshots/2026-12-26%20204638.webp) |
 
 ### 开箱速览
 
-- **完整 DOM 渲染**：告别虚拟滚动，侧栏 AI 可直接通读多文件源码、目录树与运行报错。
-- **丝滑补丁闭环**：复制 AI 输出的补丁或选文件指令 → 剪贴板感应（自动 / 逐次确认 / 关闭，或 `Ctrl+V`）与自动回执 → 红绿 Diff 预览 → 原子写入。
-- **安全可回退**：仅监听 `127.0.0.1` 并校验随机 `SESSION_TOKEN`；所有修改需人工确认，写入前做哈希冲突检查并自动备份（`.code_desk_bak/`），支持一键 `/undo`。
+- **完整 DOM 渲染与叠层标签栏**：告别虚拟滚动，前端以清爽的 VS Code 叠层标签页浏览单文件，侧栏 AI 同时穿透通读全部已选源码、目录树、运行报错与底层常驻协议。
+- **丝滑补丁闭环**：复制 AI 输出的补丁或选文件指令 → 剪贴板感应（自动 / 逐次确认 / 关闭，或可在设置中解锁 **Ultra 免确认直写**，支持仅文本文档或全部文件）与自动回执 → 红绿 Diff 预览 → 原子写入。
+- **安全可回退**：仅监听 `127.0.0.1` 并校验随机 `SESSION_TOKEN`；删除操作、语法/完整性告警、未勾选已有文件及含未保存草稿的文件始终强制人工确认，写入前做哈希冲突检查并自动备份（`.code_desk_bak/`），支持一键 `/undo`。
 - **零依赖开箱即用**：纯 Python 3.10+ 标准库 + 原生前端，内置 Hub 总控台（`:49999`）、项目主题色、常驻服务管理、Git 提交助手与中英双语切换（`/lang`）。
 
 ### 快速开始

@@ -91,6 +91,21 @@ function ensureStyles() {
       max-height: 360px;
       object-fit: contain;
     }
+    .sc-md-raw-source {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      clip-path: inset(50%);
+      white-space: pre;
+      border: 0;
+      opacity: 0;
+      pointer-events: none;
+      user-select: none;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -529,7 +544,14 @@ export function render(container, ctx) {
     }
   });
 
+  container.style.position = 'relative';
   container.appendChild(root);
+
+  const rawPre = document.createElement('pre');
+  rawPre.className = 'sc-md-raw-source';
+  rawPre.textContent = `<!-- RAW MARKDOWN SOURCE (${ctx.path || ''}) -->\n${ctx.content || ''}\n<!-- END RAW MARKDOWN SOURCE -->`;
+  container.appendChild(rawPre);
+
   if (ctx.initialHash) {
     scrollToAnchor(root, ctx.initialHash);
   }

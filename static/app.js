@@ -4,6 +4,7 @@ let allFileMtimes = {};
 const FILE_SORT_STORAGE_KEY = 'code_desk_file_sort';
 let fileSortMode = 'name';
 let selectedFiles = [];
+let activeTabFile = '';
 let prevSelectedCount = 0;
 let collapsedDirs = new Set();
 let initialCollapseApplied = false;
@@ -255,7 +256,7 @@ function applyColorMode(mode) {
   document.body.classList.toggle('theme-light', isLight);
   const btn = document.getElementById('color-mode-btn');
   if (btn) {
-    btn.innerHTML = isLight ? MOON_ICON_SVG : SUN_ICON_SVG;
+    btn.innerHTML = isLight ? SUN_ICON_SVG : MOON_ICON_SVG;
     const isEn = typeof getLang === 'function' && getLang() === 'en';
     btn.title = isLight
       ? (isEn ? 'Switch to Dark Mode' : '切换为暗黑模式')
@@ -349,14 +350,28 @@ function syncSettingsModal(syncCmdInput = false) {
   const clipSel = document.getElementById('set-clip-mode');
   if (clipSel) {
     const isEn = getLang() === 'en';
+    const ultraOpt = isUltraUnlocked()
+      ? '<option value="ultra">' + (isEn
+        ? (getUltraScope() === 'docs' ? 'Ultra (Docs Only)' : 'Ultra (All Files)')
+        : (getUltraScope() === 'docs' ? 'Ultra 直写（仅文档）' : 'Ultra 直写（全部文件）')) + '</option>'
+      : '';
     clipSel.innerHTML =
+      ultraOpt +
       '<option value="auto">' + (isEn ? 'Auto' : '自动') + '</option>' +
       '<option value="prompt">' + (isEn ? 'Prompt' : '逐次确认') + '</option>' +
       '<option value="off">' + (isEn ? 'Off' : '关闭') + '</option>';
     clipSel.value = getClipWatchMode();
   }
-  const skipDelCb = document.getElementById('set-skip-delete-confirm');
-  if (skipDelCb) skipDelCb.checked = isSkipDeleteConfirmEnabled();
+  const ultraSel = document.getElementById('set-ultra-scope');
+  if (ultraSel) {
+    const isEn = getLang() === 'en';
+    ultraSel.innerHTML =
+      '<option value="off">' + (isEn ? 'Off (Hidden)' : '关闭（不显示）') + '</option>' +
+      '<option value="docs">' + (isEn ? 'Text Docs Only (.md/.txt)' : '仅文本文档（.md/.txt 等）') + '</option>' +
+      '<option value="all">' + (isEn ? 'All Files (incl. Code)' : '全部文件（含代码）') + '</option>';
+    ultraSel.value = getUltraScope();
+  }
+
 
   const atCb = document.getElementById('set-autotest-cb');
   const atCmd = document.getElementById('set-autotest-cmd');
@@ -931,30 +946,20 @@ async function onSettingsLangChange(target) {
   showToast(t(persisted ? 'langSwitched' : 'langSaveWarn', { lang: langLabel }), persisted ? 'success' : 'warn');
 }
 
-const SKIP_DELETE_CONFIRM_KEY = 'code_desk_skip_delete_confirm';
 
-function isSkipDeleteConfirmEnabled() {
-  try {
-    return localStorage.getItem(SKIP_DELETE_CONFIRM_KEY) === '1';
-  } catch (e) {
-    return false;
-  }
-}
 
-function setSkipDeleteConfirmEnabled(enabled) {
-  try {
-    localStorage.setItem(SKIP_DELETE_CONFIRM_KEY, enabled ? '1' : '0');
-  } catch (e) {}
-  const cb = document.getElementById('set-skip-delete-confirm');
-  if (cb) cb.checked = Boolean(enabled);
-}
 
-function onSettingsSkipDeleteChange(checked) {
-  setSkipDeleteConfirmEnabled(checked);
-}
+
+
+
+
 
 function onSettingsClipChange(mode) {
   setClipWatchMode(mode);
+}
+
+function onSettingsUltraScopeChange(scope) {
+  setUltraScope(scope);
 }
 
 async function onSettingsAutoTestSave(fromToggle) {
@@ -1334,30 +1339,89 @@ function renderProtocolBox() {
 
 function setProtocolCollapsed(collapsed) {
   const el = document.getElementById('proto-body');
-  const btn = document.getElementById('proto-toggle-btn');
-  const sub = document.getElementById('proto-sub');
-  if (!el || !btn) return;
-  const hasFiles = selectedFiles.length > 0;
-  const isCollapsed = hasFiles && Boolean(collapsed);
-  el.classList.toggle('collapsed', isCollapsed);
-  btn.classList.toggle('collapsed', isCollapsed);
-  btn.disabled = !hasFiles;
-  const label = !hasFiles
-    ? t('protoCollapseDisabled')
-    : (isCollapsed ? t('protoExpand') : t('protoCollapse'));
-  btn.title = label;
-  btn.setAttribute('aria-label', label);
-  if (sub) {
-    if (isReadOnly()) {
-      sub.textContent = isCollapsed
-        ? t('protoSubReadonlyCollapsed', { project: metaInfo.project || 'project' })
-        : t('protoSubReadonly');
-    } else {
-      sub.textContent = isCollapsed
-        ? t('protoSubCollapsed', { project: metaInfo.project || 'project' })
-        : t('protoSub');
-    }
+  if (el) el.classList.remove('collapsed');
+}
+function toggleProtoPeek(forceState = null) {
+  const mainEl = document.querySelector('main');
+  if (!mainEl) return;
+  const next = forceState === null ? !mainEl.classList.contains('proto-peek') : Boolean(forceState);
+  mainEl.classList.toggle('proto-peek', next);
+  const closeBtn = document.getElementById('proto-peek-close-btn');
+  if (closeBtn) {
+    closeBtn.style.display = next ? '' : 'none';
+    closeBtn.textContent = getLang() === 'en' ? 'Back to Workspace' : '返回工作区';
   }
+}
+function renderWelcomeHtml() {
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  const proj = metaInfo.project || 'Side Coder';
+  const ro = isReadOnly();
+  const sub = isEn
+    ? 'Select files on the left to start collaborating, or press Ctrl+V to apply a patch.'
+    : '勾选左侧文件开始协作，或直接按 Ctrl+V 应用补丁 / 自动选文件';
+  const cards = [
+    {
+      title: isEn ? 'Collaboration Rules' : '交流设定',
+      desc: isEn ? 'Customize AI shortcuts & habits' : '自定义与 AI 的暗语和协作习惯',
+      action: 'openCustomRulesModal()',
+      ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    },
+    {
+      title: (isEn ? 'Command Palette' : '命令面板') + ' <span class="welcome-kbd">Ctrl+K</span>',
+      desc: isEn ? 'Run scripts, logs, trash & snapshots' : '唤起 /run、/log、/trash、/save',
+      action: "openCmdPalette('/')",
+      ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+    },
+    ro ? {
+      title: isEn ? 'Help Docs' : '内置帮助',
+      desc: isEn ? 'View workflow & command guides' : '查看工作台使用与命令速查',
+      action: "openHelpDoc('')",
+      ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+    } : {
+      title: isEn ? 'Dev Server' : '常驻服务',
+      desc: isEn ? 'Start, restart & view live logs' : '配置、启动开发服务并查看实时日志',
+      action: 'openDevModal()',
+      ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18"/><path d="M12 3a13.5 13.5 0 0 0 0 18"/></svg>',
+    },
+    {
+      title: isEn ? 'Inspect AI Protocol' : '查看 AI 协议',
+      desc: isEn ? 'Peek at the always-on bottom layer' : '临时掀开工作区，查看底层常驻协议',
+      action: 'toggleProtoPeek(true)',
+      ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+    },
+  ];
+  const cardsHtml = cards.map(c => `
+    <button type="button" class="welcome-card" onclick="${c.action}">
+      <span class="welcome-card-ico">${c.ico}</span>
+      <span class="welcome-card-body">
+        <span class="welcome-card-title">${c.title}</span>
+        <span class="welcome-card-desc">${escapeHtml(c.desc)}</span>
+      </span>
+    </button>
+  `).join('');
+  return `
+    <div class="welcome-view">
+      <div class="welcome-inner">
+        <div class="welcome-brand">
+          <svg class="welcome-logo" width="44" height="44" viewBox="0 0 128 128" aria-hidden="true">
+            <rect x="4" y="4" width="120" height="120" rx="24" fill="#141923" stroke="#253042" stroke-width="2"/>
+            <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M46 28H26V100H46"/>
+            <path fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M64 28L42 52L66 76L46 100"/>
+            <path fill="none" stroke="#00E5FF" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter" d="M66 52L90 76L66 100"/>
+            <line x1="84" y1="100" x2="104" y2="100" stroke="#FFFFFF" stroke-width="10" stroke-linecap="square"/>
+          </svg>
+          <div class="welcome-title">${escapeHtml(proj)}</div>
+          <div class="welcome-sub">${escapeHtml(sub)}</div>
+        </div>
+        <div class="welcome-grid">${cardsHtml}</div>
+        <div class="welcome-shortcuts">
+          <span><span class="welcome-kbd">Ctrl+V</span> ${escapeHtml(isEn ? 'Apply Patch / Select' : '应用补丁 / 选文件')}</span>
+          <span><span class="welcome-kbd">Ctrl+K</span> ${escapeHtml(isEn ? 'Commands' : '命令面板')}</span>
+          <span><span class="welcome-kbd">Ctrl+S</span> ${escapeHtml(isEn ? 'Save Inline Edit' : '保存行内编辑')}</span>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function toggleProtocol() {
@@ -1513,14 +1577,9 @@ async function createEntry(type, baseDir = '') {
   await refreshFiles();
 }
 
-async function renameEntry(oldPath, isDir) {
-  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
-  const label = isDir ? t('labelDir') : t('labelFile');
-  const input = prompt(t('renamePrompt', { label }), oldPath);
-  if (input === null) return;
-  const newPath = input.trim().replace(/^[/\\]+/, '').replace(/\\/g, '/');
-  if (!newPath || newPath === oldPath) return;
+let activeInlineRenameCancel = null;
 
+async function commitRenameEntry(oldPath, newPath, isDir) {
   const res = await fetch('/api/rename', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1529,18 +1588,154 @@ async function renameEntry(oldPath, isDir) {
   const data = await res.json();
   if (data.error) {
     showToast(t('renameFail', { err: data.error }), 'error');
-    return;
+    return false;
   }
   showToast(t('renameOk', { oldPath, newPath: data.new_path }), 'success');
-
-  if (isDir) {
-    const prefix = oldPath + '/';
-    const newPrefix = data.new_path + '/';
-    selectedFiles = selectedFiles.map(f => f.startsWith(prefix) ? newPrefix + f.slice(prefix.length) : f);
-  } else {
-    selectedFiles = selectedFiles.map(f => f === oldPath ? data.new_path : f);
+  const newPathResolved = data.new_path;
+  const remapPath = (p) => {
+    if (isDir) {
+      const prefix = oldPath + '/';
+      return p.startsWith(prefix) ? newPathResolved + '/' + p.slice(prefix.length) : p;
+    }
+    return p === oldPath ? newPathResolved : p;
+  };
+  selectedFiles = selectedFiles.map(remapPath);
+  if (activeTabFile) {
+    activeTabFile = remapPath(activeTabFile);
+  }
+  editingFiles = new Set(Array.from(editingFiles, remapPath));
+  const nextDrafts = new Map();
+  for (const [k, v] of editDrafts.entries()) {
+    nextDrafts.set(remapPath(k), v);
+  }
+  editDrafts.clear();
+  for (const [k, v] of nextDrafts.entries()) {
+    editDrafts.set(k, v);
+  }
+  let readingChanged = false;
+  const nextReading = new Set();
+  for (const f of readingModeFiles) {
+    const mapped = remapPath(f);
+    if (mapped !== f) readingChanged = true;
+    nextReading.add(mapped);
+  }
+  if (readingChanged) {
+    readingModeFiles = nextReading;
+    saveReadingModeFiles();
   }
   await refreshFiles();
+  return true;
+}
+
+function startInlineRename(rowEl, oldPath, isDir) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  if (typeof activeInlineRenameCancel === 'function') {
+    activeInlineRenameCancel();
+  }
+  const nameSpan = rowEl && rowEl.querySelector(isDir ? '.folder-name' : '.file-name');
+  if (!nameSpan) return;
+
+  const slashIdx = oldPath.lastIndexOf('/');
+  const parentDir = slashIdx >= 0 ? oldPath.slice(0, slashIdx) : '';
+  const baseName = slashIdx >= 0 ? oldPath.slice(slashIdx + 1) : oldPath;
+
+  const wrap = document.createElement('span');
+  wrap.className = 'inline-rename-wrap';
+  wrap.onclick = (e) => e.stopPropagation();
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'inline-rename-input';
+  input.value = baseName;
+  input.spellcheck = false;
+
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'icon-btn inline-rename-btn ok';
+  okBtn.textContent = '✓';
+  okBtn.title = isEn ? 'Confirm (Enter)' : '确认 (Enter)';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'icon-btn inline-rename-btn';
+  cancelBtn.textContent = '×';
+  cancelBtn.title = isEn ? 'Cancel (Esc)' : '取消 (Esc)';
+
+  wrap.appendChild(input);
+  wrap.appendChild(okBtn);
+  wrap.appendChild(cancelBtn);
+
+  let closed = false;
+  let submitting = false;
+  const cancel = () => {
+    if (closed) return;
+    closed = true;
+    if (activeInlineRenameCancel === cancel) activeInlineRenameCancel = null;
+    wrap.remove();
+    nameSpan.style.display = '';
+    rowEl.classList.remove('renaming');
+  };
+  activeInlineRenameCancel = cancel;
+
+  const submit = async () => {
+    if (closed || submitting) return;
+    const raw = input.value.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!raw) { cancel(); return; }
+    const newPath = raw.includes('/') ? raw : (parentDir ? `${parentDir}/${raw}` : raw);
+    if (newPath === oldPath) { cancel(); return; }
+    submitting = true;
+    input.disabled = true;
+    okBtn.disabled = true;
+    cancelBtn.disabled = true;
+    const ok = await commitRenameEntry(oldPath, newPath, isDir);
+    if (ok) {
+      closed = true;
+      if (activeInlineRenameCancel === cancel) activeInlineRenameCancel = null;
+    } else {
+      submitting = false;
+      input.disabled = false;
+      okBtn.disabled = false;
+      cancelBtn.disabled = false;
+      input.focus();
+    }
+  };
+
+  okBtn.onclick = (e) => { e.stopPropagation(); submit(); };
+  cancelBtn.onclick = (e) => { e.stopPropagation(); cancel(); };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      submit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  });
+
+  rowEl.classList.add('renaming');
+  nameSpan.style.display = 'none';
+  nameSpan.insertAdjacentElement('afterend', wrap);
+  input.focus();
+  if (!isDir) {
+    const dotIdx = baseName.lastIndexOf('.');
+    if (dotIdx > 0) input.setSelectionRange(0, dotIdx);
+    else input.select();
+  } else {
+    input.select();
+  }
+}
+
+async function renameEntry(oldPath, isDir) {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  const label = isDir ? t('labelDir') : t('labelFile');
+  const input = prompt(t('renamePrompt', { label }), oldPath);
+  if (input === null) return;
+  const newPath = input.trim().replace(/^[/\\]+/, '').replace(/\\/g, '/');
+  if (!newPath || newPath === oldPath) return;
+  await commitRenameEntry(oldPath, newPath, isDir);
 }
 
 async function deleteEntry(targetPath, isDir) {
@@ -1682,7 +1877,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     renDirBtn.className = 'icon-btn';
     renDirBtn.title = t('tipRename', { path: dirPath });
     renDirBtn.innerHTML = TREE_ICONS.edit;
-    renDirBtn.onclick = (e) => { e.stopPropagation(); renameEntry(dirPath, true); };
+    renDirBtn.onclick = (e) => { e.stopPropagation(); startInlineRename(div, dirPath, true); };
 
     const delDirBtn = document.createElement('button');
     delDirBtn.className = 'icon-btn del-btn';
@@ -1700,6 +1895,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     if (!isReadOnly()) div.appendChild(actions);
 
     div.onclick = () => {
+      if (div.classList.contains('renaming')) return;
       if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
       else collapsedDirs.add(dirPath);
       renderFileList();
@@ -1744,7 +1940,7 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     renBtn.className = 'icon-btn';
     renBtn.title = t('tipRename', { path: item.path });
     renBtn.innerHTML = TREE_ICONS.edit;
-    renBtn.onclick = (e) => { e.stopPropagation(); renameEntry(item.path, false); };
+    renBtn.onclick = (e) => { e.stopPropagation(); startInlineRename(div, item.path, false); };
 
     const delBtn = document.createElement('button');
     delBtn.className = 'icon-btn del-btn';
@@ -1759,7 +1955,10 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     div.appendChild(nameSpan);
     if (!isReadOnly()) div.appendChild(actions);
 
-    div.onclick = () => toggleFile(item.path);
+    div.onclick = () => {
+      if (div.classList.contains('renaming')) return;
+      toggleFile(item.path);
+    };
     container.appendChild(div);
   }
 }
@@ -1810,24 +2009,44 @@ function updateClearSelectionBtn() {
   btn.style.cursor = hasSel ? '' : 'default';
 }
 
-function scrollToCodeBlock(filePath) {
+function setActiveTab(filePath) {
+  if (!selectedFiles.includes(filePath)) return;
+  activeTabFile = filePath;
   const view = document.getElementById('code-view');
-  const block = view && view.querySelector(`.code-block[data-file="${CSS.escape(filePath)}"]`);
-  if (!block) return;
-  block.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const prevTransition = block.style.transition;
-  const prevBorder = block.style.borderColor;
-  const prevShadow = block.style.boxShadow;
-  block.style.transition = 'border-color 0.25s ease, box-shadow 0.25s ease';
-  block.style.borderColor = 'var(--sc-accent, #0e639c)';
-  block.style.boxShadow = '0 0 0 1px var(--sc-accent, #0e639c)';
-  setTimeout(() => {
-    block.style.borderColor = prevBorder;
-    block.style.boxShadow = prevShadow;
-    setTimeout(() => {
-      block.style.transition = prevTransition;
-    }, 260);
-  }, 900);
+  if (!view) return;
+  view.querySelectorAll('.editor-tab').forEach(tab => {
+    const isAct = tab.dataset.file === filePath;
+    tab.classList.toggle('active', isAct);
+    tab.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    if (isAct) tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  });
+  view.querySelectorAll('.code-block.code-pane').forEach(pane => {
+    pane.classList.toggle('active-pane', pane.dataset.file === filePath);
+  });
+}
+
+function updateTabDirtyState(filePath, isDirty) {
+  const view = document.getElementById('code-view');
+  if (!view) return;
+  const tab = view.querySelector(`.editor-tab[data-file="${CSS.escape(filePath)}"]`);
+  if (!tab) return;
+  let dot = tab.querySelector('.tab-dirty');
+  if (isDirty) {
+    if (!dot) {
+      dot = document.createElement('span');
+      dot.className = 'tab-dirty';
+      dot.title = 'Unsaved';
+      const closeBtn = tab.querySelector('.tab-close');
+      if (closeBtn) tab.insertBefore(dot, closeBtn);
+      else tab.appendChild(dot);
+    }
+  } else if (dot) {
+    dot.remove();
+  }
+}
+
+function scrollToCodeBlock(filePath) {
+  setActiveTab(filePath);
 }
 
 async function toggleFile(f) {
@@ -1837,21 +2056,27 @@ async function toggleFile(f) {
     editDrafts.delete(f);
   }
   if (isRemoving) {
+    const idx = selectedFiles.indexOf(f);
     selectedFiles = selectedFiles.filter(x => x !== f);
     editingFiles.delete(f);
+    if (activeTabFile === f) {
+      activeTabFile = selectedFiles[Math.min(idx, selectedFiles.length - 1)] || '';
+    }
   } else {
     selectedFiles.push(f);
+    activeTabFile = f;
   }
   renderFileList();
   await renderCodeView();
   if (!isRemoving && selectedFiles.includes(f)) {
-    scrollToCodeBlock(f);
+    setActiveTab(f);
   }
 }
 
 async function clearSelection() {
   if (!confirmDiscardUnsaved(t('actionClearSel'))) return;
   selectedFiles = [];
+  activeTabFile = '';
   editingFiles.clear();
   editDrafts.clear();
   renderFileList();
@@ -1873,12 +2098,33 @@ async function renderCodeView() {
   }
   prevSelectedCount = filesSnapshot.length;
   if (!filesSnapshot.length) {
+    activeTabFile = '';
     statsEl.textContent = t('statsEmpty');
     statsEl.className = 'stat-pill';
     statsEl.title = '';
-    view.innerHTML = `<p class="muted">${escapeHtml(t('emptyCodeHint'))}</p>`;
+    view.innerHTML = renderWelcomeHtml();
     return;
   }
+
+  if (!activeTabFile || !filesSnapshot.includes(activeTabFile)) {
+    activeTabFile = filesSnapshot[filesSnapshot.length - 1];
+  }
+
+  const basenameCounts = {};
+  for (const fp of filesSnapshot) {
+    const bn = fp.split('/').pop();
+    basenameCounts[bn] = (basenameCounts[bn] || 0) + 1;
+  }
+  const tabsHtml = filesSnapshot.map(fp => {
+    const bn = fp.split('/').pop();
+    const parentDir = fp.includes('/') ? fp.slice(0, fp.lastIndexOf('/')) : '';
+    const isAct = fp === activeTabFile;
+    const isDirty = editDrafts.has(fp);
+    const dirTag = (basenameCounts[bn] > 1 && parentDir) ? `<span class="tab-dir">${escapeHtml(parentDir)}</span>` : '';
+    const dirtyTag = isDirty ? '<span class="tab-dirty" title="Unsaved"></span>' : '';
+    return `<div class="editor-tab${isAct ? ' active' : ''}" role="tab" aria-selected="${isAct ? 'true' : 'false'}" data-file="${escapeHtml(fp)}" title="${escapeHtml(fp)}"><span class="tab-ico">${getFileIcon(bn)}</span><span class="tab-name">${escapeHtml(bn)}</span>${dirTag}${dirtyTag}<button type="button" class="tab-close" data-file="${escapeHtml(fp)}" title="${escapeHtml(t('tipCloseFile'))}">×</button></div>`;
+  }).join('');
+
   const parts = [];
   const viewerMounts = [];
   let totalChars = 0;
@@ -1893,12 +2139,13 @@ async function renderCodeView() {
     if (renderSeq !== codeViewRenderSeq) return;
     const closeBtnHtml = `<button type="button" class="secondary btn-close-file" data-file="${escapeHtml(f)}" title="${escapeHtml(t('tipCloseFile'))}" aria-label="${escapeHtml(t('tipCloseFile'))}">×</button>`;
     const viewer = !data.error ? getViewerModule(f) : null;
+    const paneCls = (f === activeTabFile) ? ' code-pane active-pane' : ' code-pane';
     if (viewer) {
       const mountIdx = viewerMounts.length;
       const tag = data.size_label ? `image · ${data.size_label}` : 'image';
       viewerMounts.push({ idx: mountIdx, file: f, viewer, data });
       parts.push(`
-        <div class="code-block" data-file="${escapeHtml(f)}">
+        <div class="code-block${paneCls}" data-file="${escapeHtml(f)}">
           <div class="code-header">
             <span>=== PROJECT: ${escapeHtml(metaInfo.project)} | FILE: ${escapeHtml(f)} (${escapeHtml(tag)}) ===</span>
             <div class="code-header-actions">${closeBtnHtml}</div>
@@ -1919,7 +2166,7 @@ async function renderCodeView() {
     const readBtnHtml = canReadMode
       ? `<div class="mode-seg" role="group"><button type="button" class="btn-mode-seg${isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="read" title="${escapeHtml(t('tipToggleReading'))}">${TREE_ICONS.readMode}<span>${escapeHtml(t('btnReadingMode'))}</span></button><button type="button" class="btn-mode-seg${!isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="code" title="${escapeHtml(t('tipToggleCode'))}">${TREE_ICONS.codeMode}<span>${escapeHtml(t('btnCodeMode'))}</span></button></div>`
       : '';
-    const blockCls = isReading ? 'code-block reading-mode' : 'code-block';
+    const blockCls = (isReading ? 'code-block reading-mode' : 'code-block') + paneCls;
     const isBinaryImage = isBinaryImageFile(f);
     const isEditing = !isReadOnly() && !data.error && !isBinaryImage && editingFiles.has(f);
     if (isEditing) {
@@ -2004,7 +2251,16 @@ async function renderCodeView() {
     statsEl.className = 'stat-pill';
     statsEl.title = t('statsTipNormal');
   }
-  view.innerHTML = parts.join('');
+  view.innerHTML = `<div class="editor-tabs" role="tablist">${tabsHtml}</div><div class="editor-panes">${parts.join('')}</div>`;
+  view.querySelectorAll('.editor-tab').forEach(tab => {
+    tab.onclick = () => setActiveTab(tab.dataset.file);
+  });
+  view.querySelectorAll('.editor-tab .tab-close').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      toggleFile(btn.dataset.file);
+    };
+  });
   bindInlineEditEvents(view);
   const viewerTasks = [];
   for (const m of viewerMounts) {
@@ -2175,6 +2431,7 @@ function bindInlineEditEvents(view) {
       const prev = editDrafts.get(ta.dataset.file);
       const baseHash = prev ? prev.baseHash : (ta.dataset.hash || '');
       editDrafts.set(ta.dataset.file, { content: ta.value, baseHash });
+      updateTabDirtyState(ta.dataset.file, true);
     });
     ta.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -2270,6 +2527,15 @@ function closeModal(id) {
   }
 }
 
+function closeOpenModals(exceptIds = []) {
+  const skip = new Set(['loading-mask', ...exceptIds]);
+  document.querySelectorAll('.modal-mask.open').forEach(m => {
+    if (m.id && skip.has(m.id)) return;
+    if (m.id) closeModal(m.id);
+    else m.classList.remove('open');
+  });
+}
+
 function showLoading(text) {
   const mask = document.getElementById('loading-mask');
   const label = document.getElementById('loading-text');
@@ -2294,6 +2560,7 @@ async function previewPatchText(rawText, options = {}) {
   if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
   const source = (options && options.source) || 'manual';
   const clipHash = (options && options.clipHash) || '';
+  const pollEpoch = (options && typeof options.pollEpoch === 'number') ? options.pollEpoch : clipPollEpoch;
   showLoading(t('loadingPreview'));
   let data;
   try {
@@ -2328,6 +2595,7 @@ async function previewPatchText(rawText, options = {}) {
         <button class="secondary" style="white-space:nowrap;" onclick="copyPatchFixPrompt()">${escapeHtml(t('btnCopyFixPrompt'))}</button>
       </div>`;
     document.getElementById('apply-btn').disabled = true;
+    closeOpenModals(['diff-modal']);
     document.getElementById('diff-modal').classList.add('open');
     return;
   }
@@ -2335,6 +2603,7 @@ async function previewPatchText(rawText, options = {}) {
   let html = '';
   let hasError = false;
   let hasSyntaxError = false;
+  let hasIntegrityWarn = false;
   let hasActualChange = false;
   const projectMismatch = Boolean(data.project_mismatch || data.project_warning);
   const missingEndMarker = data.has_end_marker === false;
@@ -2355,17 +2624,11 @@ async function previewPatchText(rawText, options = {}) {
       base_hash: item.base_hash,
     }));
     const deleteProject = data.declared_project || "";
-    const allowSkipDelete = source !== 'auto' && isSkipDeleteConfirmEnabled();
-    if (allowSkipDelete) {
-      await applyChanges(deleteList, deleteProject, clipHash);
-      return;
-    }
     pendingDeleteChanges = deleteList;
     pendingDeleteProject = deleteProject;
     pendingDeleteClipHash = clipHash;
     const descEl = document.getElementById('delete-confirm-desc');
     const listEl = document.getElementById('delete-confirm-list');
-    const skipCb = document.getElementById('delete-skip-confirm-cb');
     if (descEl) {
       const fallback = getLang() === 'zh'
         ? `AI 试图删除以下 ${pendingDeleteChanges.length} 个文件，确认移入回收站吗？`
@@ -2378,7 +2641,7 @@ async function previewPatchText(rawText, options = {}) {
         `<div style="padding:6px 10px; border-radius:4px; background:rgba(244,135,113,0.1); border:1px solid rgba(244,135,113,0.35); font-family:Consolas,monospace; font-size:12px; word-break:break-all;">${escapeHtml(ch.file)}</div>`
       ).join('');
     }
-    if (skipCb) skipCb.checked = false;
+    closeOpenModals(['delete-confirm-modal']);
     document.getElementById('delete-confirm-modal').classList.add('open');
     return;
   }
@@ -2423,6 +2686,9 @@ async function previewPatchText(rawText, options = {}) {
       ? item.syntax_errors
       : (item.warnings || []).filter(w => /^(Python|JSON) syntax error/i.test(w));
     const otherWarnings = (item.warnings || []).filter(w => !syntaxErrors.includes(w));
+    if (otherWarnings.length) {
+      hasIntegrityWarn = true;
+    }
     if (syntaxErrors.length) {
       hasSyntaxError = true;
       syntaxErrors.forEach(err => failedLines.push(`- ${item.file}：${err}`));
@@ -2448,11 +2714,10 @@ async function previewPatchText(rawText, options = {}) {
 
   const unselectedExisting = [];
   const selectedSet = new Set(selectedFiles.map(normalizePatchFilePath));
-  const allFilesSet = new Set(allFiles.map(normalizePatchFilePath));
   for (const item of data.items) {
     const norm = normalizePatchFilePath(item.file);
-    if (!norm || item.is_new_file) continue;
-    if (allFilesSet.has(norm) && !selectedSet.has(norm) && !unselectedExisting.includes(norm)) {
+    if (!norm || item.is_new_file || item.mode === 'DELETE') continue;
+    if (!selectedSet.has(norm) && !unselectedExisting.includes(norm)) {
       unselectedExisting.push(norm);
     }
   }
@@ -2488,11 +2753,47 @@ async function previewPatchText(rawText, options = {}) {
   } else if (allNoChange) {
     html = `<div class="warn-box">${escapeHtml(t('patchAllNoChange'))}</div>` + html;
   }
+  const hasDeleteItem = pendingChanges.some(ch => ch && ch.mode === 'DELETE');
+  const dirtyFiles = new Set(getUnsavedFiles().map(normalizePatchFilePath));
+  const touchesDraft = pendingChanges.some(ch => ch && dirtyFiles.has(normalizePatchFilePath(ch.file)));
+  const ultraScope = getUltraScope();
+  const ultraScopeAllowed =
+    ultraScope === 'all' ||
+    (ultraScope === 'docs' && pendingChanges.every(ch => ch && isUltraDocFile(ch.file)));
+  const ultraStillValid =
+    getClipWatchMode() === 'ultra' &&
+    ultraScopeAllowed &&
+    !document.hidden &&
+    pollEpoch === clipPollEpoch &&
+    !document.querySelector('.modal-mask.open');
+  const canUltraApply =
+    source === 'ultra' &&
+    ultraStillValid &&
+    !projectMismatch &&
+    !missingEndMarker &&
+    !hasError &&
+    !hasSyntaxError &&
+    !hasIntegrityWarn &&
+    !allNoChange &&
+    !hasDeleteItem &&
+    !touchesDraft &&
+    unselectedExisting.length === 0 &&
+    pendingChanges.length > 0;
+  if (canUltraApply) {
+    const ultraChanges = [...pendingChanges];
+    const ultraProject = pendingPatchProject;
+    pendingChanges = [];
+    pendingPatchProject = "";
+    pendingPatchClipHash = "";
+    await applyChanges(ultraChanges, ultraProject, clipHash);
+    return;
+  }
   body.innerHTML = html;
   updateAutoTestBtn();
   window.__DIFF_APPLY_BLOCKED__ = projectMismatch || missingEndMarker || hasError || hasSyntaxError || allNoChange || pendingChanges.length === 0;
   window.__DIFF_HAS_UNSELECTED__ = unselectedExisting.length > 0;
   updateApplyBtnState();
+  closeOpenModals(['diff-modal']);
   document.getElementById('diff-modal').classList.add('open');
 }
 
@@ -2574,10 +2875,6 @@ async function confirmDeleteChanges() {
   if (!changesToDelete.length || !changesToDelete.every(ch => ch && ch.mode === 'DELETE')) {
     closeModal('delete-confirm-modal');
     return;
-  }
-  const skipCb = document.getElementById('delete-skip-confirm-cb');
-  if (skipCb && skipCb.checked) {
-    setSkipDeleteConfirmEnabled(true);
   }
   closeModal('delete-confirm-modal');
   await applyChanges(changesToDelete, projectToDelete, clipHashToDelete);
@@ -3464,7 +3761,24 @@ async function emptyTrashAction(id = '') {
   }
 }
 
-function showRunCard({ state, badge, title, meta, output, showAiActions = false, showCopyAi = null }) {
+function setRunCardCollapsed(collapsed) {
+  const card = document.getElementById('run-card');
+  const btn = document.getElementById('run-toggle-btn');
+  if (!card) return;
+  card.classList.toggle('collapsed', Boolean(collapsed));
+  if (btn) {
+    const isEn = typeof getLang === 'function' && getLang() === 'en';
+    btn.textContent = collapsed ? (isEn ? 'Expand' : '展开') : (isEn ? 'Collapse' : '收起');
+  }
+}
+
+function toggleRunCardBody() {
+  const card = document.getElementById('run-card');
+  if (!card) return;
+  setRunCardCollapsed(!card.classList.contains('collapsed'));
+}
+
+function showRunCard({ state, badge, title, meta, output, showAiActions = false, showCopyAi = null, collapsed = false }) {
   const card = document.getElementById('run-card');
   const badgeEl = document.getElementById('run-badge');
   const titleEl = document.getElementById('run-title');
@@ -3481,8 +3795,8 @@ function showRunCard({ state, badge, title, meta, output, showAiActions = false,
   if (copyAiBtn) copyAiBtn.style.display = shouldShowCopyAi ? 'inline-block' : 'none';
   const undoBtn = document.getElementById('run-undo-btn');
   if (undoBtn) undoBtn.style.display = (showAiActions && state === 'fail') ? 'inline-block' : 'none';
+  setRunCardCollapsed(collapsed);
   card.style.display = 'block';
-  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function closeRunCard() {
@@ -3537,6 +3851,7 @@ async function executeProjectRun(cmd) {
       title: data.command,
       meta: t('runMetaDone', { sec, truncTag }),
       output: data.output,
+      collapsed: Boolean(data.ok),
     });
     await refreshFiles();
   } catch (e) {
@@ -3992,7 +4307,7 @@ function renderCmdHelp() {
   const cmds = [
     ['/autotest [cmd|off]', t('cmdAutotestDesc')],
     ['/clear', t('cmdClearDesc')],
-    ['/clip [auto|prompt|off]', t('cmdClipDesc')],
+    ['/clip [ultra|auto|prompt|off]', t('cmdClipDesc')],
     ['/dev', t('cmdDevDesc')],
     ['/export', t('cmdExportDesc')],
     ['/git', t('cmdGitDesc')],
@@ -4263,7 +4578,9 @@ async function runCmdPalette(raw) {
   if (cmd === '/clip') {
     closeModal('cmd-modal');
     const a = arg.toLowerCase();
-    if (a === 'auto' || a === 'on') {
+    if (a === 'ultra') {
+      setClipWatchMode('ultra');
+    } else if (a === 'auto' || a === 'on') {
       setClipWatchMode('auto');
     } else if (a === 'prompt') {
       setClipWatchMode('prompt');
@@ -4368,6 +4685,7 @@ document.addEventListener('keydown', (e) => {
       if (m.id) closeModal(m.id);
       else m.classList.remove('open');
     });
+    toggleProtoPeek(false);
     stopDevLogPolling();
     return;
   }
@@ -4389,6 +4707,8 @@ window.codeDeskGemini = {
 };
 
 const CLIP_WATCH_STORAGE_KEY = 'code_desk_clip_watch';
+const ULTRA_SCOPE_STORAGE_KEY = 'code_desk_ultra_scope';
+const ULTRA_DOC_EXTS = ['.md', '.markdown', '.txt', '.rst', '.tex', '.org', '.adoc'];
 let lastClipHash = "";
 let dismissedClipHash = "";
 let clipPollInitialized = false;
@@ -4396,11 +4716,70 @@ let clipPollInFlight = false;
 let clipPollEpoch = 0;
 let activeClipPayload = null;
 
+function isUltraDocFile(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return ULTRA_DOC_EXTS.some(ext => lower.endsWith(ext));
+}
+
+function getUltraScope() {
+  try {
+    const v = localStorage.getItem(ULTRA_SCOPE_STORAGE_KEY);
+    if (v === 'docs' || v === 'all') return v;
+    return 'off';
+  } catch (e) {
+    return 'off';
+  }
+}
+
+function isUltraUnlocked() {
+  return getUltraScope() !== 'off';
+}
+
+function setUltraScope(scope) {
+  const prevScope = getUltraScope();
+  const next = (scope === 'docs' || scope === 'all') ? scope : 'off';
+  try {
+    localStorage.setItem(ULTRA_SCOPE_STORAGE_KEY, next);
+  } catch (e) {}
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  if (next === 'off') {
+    let curRaw = '';
+    try { curRaw = localStorage.getItem(CLIP_WATCH_STORAGE_KEY) || ''; } catch (e) {}
+    if (curRaw === 'ultra') {
+      setClipWatchMode('auto');
+    } else {
+      updateClipWatchBtn();
+      syncSettingsModal(false);
+    }
+    showToast(isEn ? 'Ultra direct apply disabled' : '已关闭 Ultra 直写（已从状态栏隐藏）', 'info');
+    return;
+  }
+  const scopeRank = { off: 0, docs: 1, all: 2 };
+  if (scopeRank[next] > scopeRank[prevScope] && getClipWatchMode() === 'ultra') {
+    clipPollEpoch += 1;
+    clipPollInFlight = false;
+    clipPollInitialized = false;
+    lastClipHash = '';
+    dismissedClipHash = '';
+    hideClipFloat(false);
+    syncClipboardBaseline();
+  }
+  updateClipWatchBtn();
+  syncSettingsModal(false);
+  showToast(
+    next === 'docs'
+      ? (isEn ? 'Ultra unlocked: Text docs only (.md/.txt)' : '已解锁 Ultra 直写：仅文本文档（代码文件仍弹窗确认）')
+      : (isEn ? 'Ultra unlocked: All files (incl. code)' : '已解锁 Ultra 直写：全部文件（含代码）'),
+    'warn'
+  );
+}
+
 function getClipWatchMode() {
   try {
     const v = localStorage.getItem(CLIP_WATCH_STORAGE_KEY);
     if (v === '0' || v === 'off') return 'off';
     if (v === 'auto') return 'auto';
+    if (v === 'ultra') return isUltraUnlocked() ? 'ultra' : 'auto';
     return 'prompt';
   } catch (e) {
     return 'prompt';
@@ -4415,6 +4794,11 @@ function getClipWatchModeLabel(mode) {
   const isEn = typeof getLang === 'function' && getLang() === 'en';
   if (mode === 'off') return isEn ? 'Off' : '关闭';
   if (mode === 'prompt') return isEn ? 'Prompt' : '逐次确认';
+  if (mode === 'ultra') {
+    const scope = getUltraScope();
+    if (scope === 'docs') return isEn ? 'Ultra (Docs)' : 'Ultra 直写(文档)';
+    return isEn ? 'Ultra' : 'Ultra 直写';
+  }
   return isEn ? 'Auto' : '自动';
 }
 
@@ -4423,21 +4807,55 @@ function updateClipWatchBtn() {
   const labelEl = document.getElementById('clip-watch-mode-label');
   const mode = getClipWatchMode();
   const modeLabel = getClipWatchModeLabel(mode);
-  if (labelEl) labelEl.textContent = `· ${modeLabel}`;
+  if (labelEl) {
+    labelEl.textContent = `· ${modeLabel}`;
+    labelEl.style.color = mode === 'ultra' ? '#e3b341' : '';
+    labelEl.style.fontWeight = mode === 'ultra' ? '600' : '';
+  }
   if (btn) {
     const isEn = typeof getLang === 'function' && getLang() === 'en';
+    const cycleHint = isUltraUnlocked()
+      ? (isEn ? 'Prompt / Auto / Ultra / Off' : '逐次确认 / 自动 / Ultra 直写 / 关闭')
+      : (isEn ? 'Prompt / Auto / Off' : '逐次确认 / 自动 / 关闭');
     btn.title = isEn
-      ? `Clipboard Watch: ${modeLabel} (click to cycle Auto / Prompt / Off)`
-      : `剪贴板感应：${modeLabel}（点击切换：自动 / 逐次确认 / 关闭）`;
+      ? `Clipboard Watch: ${modeLabel} (click to cycle ${cycleHint})`
+      : `剪贴板感应：${modeLabel}（点击切换：${cycleHint}）`;
   }
+}
+
+async function syncClipboardBaseline() {
+  if (!isClipWatchEnabled()) return;
+  const epoch = clipPollEpoch;
+  try {
+    const res = await fetch('/api/clipboard');
+    if (epoch !== clipPollEpoch || !isClipWatchEnabled() || !res.ok) return;
+    const data = await res.json();
+    if (epoch !== clipPollEpoch || !isClipWatchEnabled()) return;
+    clipPollInitialized = true;
+    lastClipHash = data.hash || '';
+    dismissedClipHash = lastClipHash;
+  } catch (e) {}
 }
 
 function setClipWatchMode(mode) {
   let next = String(mode || '').toLowerCase();
   if (mode === true || next === '1' || next === 'on') next = 'prompt';
   else if (mode === false || next === '0') next = 'off';
-  if (next !== 'auto' && next !== 'prompt' && next !== 'off') next = 'prompt';
+  if (next !== 'ultra' && next !== 'auto' && next !== 'prompt' && next !== 'off') next = 'prompt';
 
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  if (next === 'ultra' && !isUltraUnlocked()) {
+    showToast(
+      isEn
+        ? 'Enable Ultra direct apply in Settings first.'
+        : '请先在「设置」中开启 Ultra 免确认直写权限。',
+      'warn'
+    );
+    syncSettingsModal(false);
+    return;
+  }
+
+  const prevMode = getClipWatchMode();
   clipPollEpoch += 1;
   clipPollInFlight = false;
   try {
@@ -4445,20 +4863,40 @@ function setClipWatchMode(mode) {
   } catch (e) {}
   updateClipWatchBtn();
   syncSettingsModal(false);
-  const isEn = typeof getLang === 'function' && getLang() === 'en';
   const modeLabel = getClipWatchModeLabel(next);
   if (next === 'off') {
-    hideClipFloat(false);
-    showToast(isEn ? 'Clipboard Watch: Off (manual Ctrl+V)' : '剪贴板感应：已关闭（手工 Ctrl+V）', 'info');
-  } else {
     clipPollInitialized = false;
     lastClipHash = '';
     dismissedClipHash = '';
-    pollClipboardOnce();
-    showToast(
-      isEn ? `Clipboard Watch: ${modeLabel}` : `剪贴板感应已切换为：${modeLabel}`,
-      'success'
-    );
+    hideClipFloat(false);
+    showToast(isEn ? 'Clipboard Watch: Off (manual Ctrl+V)' : '剪贴板感应：已关闭（手工 Ctrl+V）', 'info');
+  } else {
+    const modeRank = { off: 0, prompt: 1, auto: 2, ultra: 3 };
+    if (modeRank[next] > modeRank[prevMode] || !clipPollInitialized) {
+      clipPollInitialized = false;
+      lastClipHash = '';
+      dismissedClipHash = '';
+      hideClipFloat(false);
+      syncClipboardBaseline();
+    }
+    if (next === 'ultra') {
+      const isDocs = getUltraScope() === 'docs';
+      showToast(
+        isDocs
+          ? (isEn
+            ? 'Clipboard Watch: Ultra (Docs Only; code files & warnings still prompt)'
+            : '剪贴板感应已切换为：Ultra 直写（仅文本文档；代码文件与告警仍会弹窗确认）')
+          : (isEn
+            ? 'Clipboard Watch: Ultra (direct apply; deletes, warnings & unselected files still prompt)'
+            : '剪贴板感应已切换为：Ultra 直写（删除、告警与未勾选文件仍会弹窗确认）'),
+        'warn'
+      );
+    } else {
+      showToast(
+        isEn ? `Clipboard Watch: ${modeLabel}` : `剪贴板感应已切换为：${modeLabel}`,
+        'success'
+      );
+    }
   }
 }
 
@@ -4467,8 +4905,10 @@ function setClipWatchEnabled(enabled) {
 }
 
 function cycleClipWatchMode() {
+  const order = isUltraUnlocked() ? ['prompt', 'auto', 'ultra', 'off'] : ['prompt', 'auto', 'off'];
   const cur = getClipWatchMode();
-  const next = cur === 'auto' ? 'prompt' : (cur === 'prompt' ? 'off' : 'auto');
+  const idx = order.indexOf(cur);
+  const next = order[(idx >= 0 ? idx + 1 : 0) % order.length];
   setClipWatchMode(next);
 }
 
@@ -4570,7 +5010,7 @@ function extractDeclaredProject(rawText) {
   return m ? m[1].trim() : '';
 }
 
-async function handleDetectedClipboard(data) {
+async function handleDetectedClipboard(data, pollEpoch = clipPollEpoch) {
   const raw = String((data && data.text) || '');
   if (!raw.trim()) return;
   const clipHash = (data && data.hash) || '';
@@ -4607,7 +5047,8 @@ async function handleDetectedClipboard(data) {
     }
     dismissedClipHash = clipHash;
     hideClipFloat(false);
-    await previewPatchText(raw, { source: 'auto', clipHash });
+    const patchSource = getClipWatchMode() === 'ultra' ? 'ultra' : 'auto';
+    await previewPatchText(raw, { source: patchSource, clipHash, pollEpoch });
   }
 }
 
@@ -4637,7 +5078,7 @@ async function pollClipboardOnce() {
       dismissedClipHash = '';
     }
     if ((data.kind === 'patch' || data.kind === 'select') && data.hash && data.hash !== dismissedClipHash) {
-      await handleDetectedClipboard(data);
+      await handleDetectedClipboard(data, epoch);
     } else if (data.kind === 'none') {
       hideClipFloat(false);
     }
