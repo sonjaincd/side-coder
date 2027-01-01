@@ -30,10 +30,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import Request, urlopen
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 DEFAULT_PROJECT_VERSION = "0.1.0"
 
 IGNORE_DIRS = {
@@ -46,6 +46,7 @@ PROJECT_LANG_FILENAME = ".sidecoder-lang.json"
 TRASH_DIR_NAME = ".code_desk_trash"
 IGNORE_DIRS.add(TRASH_DIR_NAME)
 MAX_BACKUPS = 30
+MAX_RECENT_CHANGES = 15
 SENSITIVE_FILENAMES = {".env", "id_rsa", "id_ed25519", "id_dsa", "id_ecdsa"}
 SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx"}
 SAFE_ENV_NAMES = {".env.example", ".env.sample", ".env.template"}
@@ -84,6 +85,15 @@ CONTENT_TYPES = {
     ".js": "application/javascript; charset=utf-8",
     ".json": "application/json; charset=utf-8",
 }
+PREVIEW_HTML_SUFFIXES = {".html", ".htm"}
+PREVIEW_STRICT_SANDBOX_SUFFIXES = {".svg", ".xml"}
+PREVIEW_ALLOWED_SUFFIXES = {
+    ".html", ".htm", ".css", ".js", ".mjs", ".json", ".map",
+    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".mp3", ".wav", ".ogg", ".mp4", ".webm", ".txt", ".xml",
+}
+MAX_PREVIEW_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
 ROOT_DIR: Path = Path.cwd().resolve()
 PROJECT_NAME: str = ROOT_DIR.name
@@ -596,6 +606,51 @@ def save_project_config(updates: dict, root_dir: Path | None = None) -> dict:
     return cfg
 
 
+def get_recent_changes(root_dir: Path | None = None) -> list[dict]:
+    cfg = load_project_config(root_dir)
+    raw = cfg.get("recent_changes")
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for it in raw:
+        if isinstance(it, dict) and isinstance(it.get("files"), list):
+            items.append({
+                "time": str(it.get("time", "") or ""),
+                "files": [str(f) for f in it.get("files", []) if str(f).strip()],
+                "summary": str(it.get("summary", "") or ""),
+                "source": str(it.get("source", "patch") or "patch"),
+            })
+    return items[-MAX_RECENT_CHANGES:]
+
+
+def append_recent_change(
+    files: list[str],
+    summary: str = "",
+    source: str = "patch",
+    root_dir: Path | None = None,
+) -> list[dict]:
+    clean_files = [str(f).strip() for f in (files or []) if str(f).strip()]
+    if not clean_files:
+        return get_recent_changes(root_dir)
+    clean_summary = re.sub(r"\s+", " ", str(summary or "").strip())[:200]
+    clean_source = str(source or "patch").strip().lower() or "patch"
+    items = get_recent_changes(root_dir)
+    items.append({
+        "time": datetime.now().strftime("%m-%d %H:%M"),
+        "files": clean_files,
+        "summary": clean_summary,
+        "source": clean_source,
+    })
+    items = items[-MAX_RECENT_CHANGES:]
+    save_project_config({"recent_changes": items}, root_dir)
+    return items
+
+
+def clear_recent_changes(root_dir: Path | None = None) -> list[dict]:
+    save_project_config({"recent_changes": []}, root_dir)
+    return []
+
+
 def resolve_project_port(
     root_dir: Path,
     requested_port: int = 0,
@@ -1079,12 +1134,16 @@ def parse_patch_payload(raw_text: str) -> dict:
     if has_end_marker:
         text = "\n".join(lines[:last_non_empty_idx]).rstrip()
 
-    proj_match = re.search(r"^PROJECT:\s*(.+)$", text, flags=re.MULTILINE)
-    declared_project = proj_match.group(1).strip() if proj_match else None
-
     file_splits = list(re.finditer(r"^(?:===+\s*)?FILE:\s*(.+?)(?:\s*===+)?\s*$", text, flags=re.MULTILINE))
     if not file_splits:
         raise ValueError("No FILE: marker found. Please check the patch format.")
+
+    header_text = text[:file_splits[0].start()]
+    proj_match = re.search(r"^PROJECT:[ \t]*(.+)$", header_text, flags=re.MULTILINE)
+    declared_project = proj_match.group(1).strip() if proj_match else None
+
+    summary_match = re.search(r"^SUMMARY:[ \t]*(.+)$", header_text, flags=re.MULTILINE)
+    declared_summary = summary_match.group(1).strip() if summary_match else ""
 
     operations = []
     for idx, m in enumerate(file_splits):
@@ -1151,7 +1210,12 @@ def parse_patch_payload(raw_text: str) -> dict:
                 "blocks": blocks
             })
 
-    return {"project": declared_project, "operations": operations, "has_end_marker": has_end_marker}
+    return {
+        "project": declared_project,
+        "summary": declared_summary,
+        "operations": operations,
+        "has_end_marker": has_end_marker,
+    }
 
 
 def apply_single_block(content: str, search: str, replace: str) -> str:
@@ -1471,6 +1535,7 @@ def preview_operations(raw_text: str) -> dict:
 
     return {
         "declared_project": declared_project or "",
+        "summary": str(parsed.get("summary", "") or ""),
         "project_mismatch": bool(project_warning),
         "project_warning": project_warning,
         "has_end_marker": bool(parsed.get("has_end_marker", False)),
@@ -1478,7 +1543,7 @@ def preview_operations(raw_text: str) -> dict:
     }
 
 
-def backup_and_write(changes: list[dict]) -> dict:
+def backup_and_write(changes: list[dict], summary: str = "", source: str = "patch") -> dict:
     _validate_operation_path_conflicts(changes)
     for ch in changes:
         expected_hash = ch.get("base_hash")
@@ -1603,12 +1668,17 @@ def backup_and_write(changes: list[dict]) -> dict:
 
     if written or deleted:
         prune_old_backups()
+        try:
+            append_recent_change(written + deleted, summary=summary, source=source)
+        except Exception:
+            pass
     elif bak_root.exists():
         shutil.rmtree(bak_root, ignore_errors=True)
     return {
         "written": written,
         "deleted": deleted,
         "backup_dir": str(bak_root.relative_to(ROOT_DIR)) if (written or deleted) else None,
+        "recent_changes": get_recent_changes(),
     }
 
 
@@ -1696,7 +1766,22 @@ def undo_last_change(force: bool = False) -> dict:
             f"Undo partially failed: {'; '.join(errors)}. Backup preserved at {bak_rel}; release locked files and retry."
         )
     shutil.rmtree(latest_dir)
-    return {"restored": restored, "deleted": deleted, "backup_id": latest_dir.name}
+    reverted_files = list(dict.fromkeys(restored + deleted))
+    if reverted_files:
+        try:
+            append_recent_change(
+                reverted_files,
+                summary=f"Undo backup {latest_dir.name}",
+                source="undo",
+            )
+        except Exception:
+            pass
+    return {
+        "restored": restored,
+        "deleted": deleted,
+        "backup_id": latest_dir.name,
+        "recent_changes": get_recent_changes(),
+    }
 
 
 def run_git_cmd(args: list[str], timeout: int = 25, strip: bool = True) -> tuple[int, str, str]:
@@ -2754,7 +2839,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 "dev_server_auto_restart": dev_status["auto_restart"],
                 "dev_server_pin_hub": dev_status["pin_hub"],
                 "dev_server_running": dev_status["running"],
+                "recent_changes": get_recent_changes(),
             })
+            return
+
+        if parsed.path == "/api/recent-changes":
+            self._send_json({"items": get_recent_changes()})
             return
 
         if parsed.path == "/api/files":
@@ -2813,6 +2903,60 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(e)}, status=400)
             return
 
+        if parsed.path.startswith("/preview/"):
+            rel = unquote(parsed.path[len("/preview/"):])
+            try:
+                target = safe_resolve(rel)
+                if target.is_dir():
+                    idx_file = (target / "index.html").resolve()
+                    idx_file.relative_to(ROOT_DIR)
+                    if idx_file.is_file():
+                        target = idx_file
+                if not target.is_file():
+                    self.send_error(404, f"File not found: {rel}")
+                    return
+                final_rel = target.relative_to(ROOT_DIR).as_posix()
+                parts = final_rel.split("/")
+                if (
+                    is_sensitive_file(final_rel)
+                    or _is_tool_internal_path(final_rel)
+                    or any(p in IGNORE_DIRS for p in parts[:-1])
+                    or parts[-1] in IGNORE_FILES
+                ):
+                    self.send_error(403, "Blocked reading restricted or internal file")
+                    return
+                suffix = target.suffix.lower()
+                if suffix not in PREVIEW_ALLOWED_SUFFIXES:
+                    self.send_error(403, f"File type not allowed in preview: {suffix or '(none)'}")
+                    return
+                if target.stat().st_size > MAX_PREVIEW_FILE_SIZE:
+                    self.send_error(413, "Preview file too large (max 10MB)")
+                    return
+                data = target.read_bytes()
+                ctype = CONTENT_TYPES.get(suffix)
+                if not ctype:
+                    guessed, _ = mimetypes.guess_type(str(target))
+                    ctype = guessed or "application/octet-stream"
+                    if ctype.startswith("text/") and "charset=" not in ctype:
+                        ctype += "; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if suffix in PREVIEW_HTML_SUFFIXES:
+                    self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-forms")
+                elif suffix in PREVIEW_STRICT_SANDBOX_SUFFIXES:
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+                    )
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as e:
+                self.send_error(400, str(e))
+            return
+
         if parsed.path == "/api/raw":
             qs = parse_qs(parsed.query)
             rel = qs.get("path", [""])[0]
@@ -2840,6 +2984,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if suffix in PREVIEW_STRICT_SANDBOX_SUFFIXES:
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+                    )
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -2893,7 +3043,7 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
             "/api/dev/start",
             "/api/dev/restart",
         }
-        if parsed.path in readonly_blocked and is_project_readonly():
+        if (parsed.path in readonly_blocked or parsed.path == "/api/recent-changes/clear") and is_project_readonly():
             self._send_json(
                 {"error": "Project is in read-only mode; file modifications are disabled."},
                 status=403,
@@ -2912,8 +3062,17 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                         f"Project mismatch! Patch declares '{declared_project}', "
                         f"but current workspace is '{PROJECT_NAME}'."
                     )
-                res = backup_and_write(payload.get("changes", []))
+                res = backup_and_write(
+                    payload.get("changes", []),
+                    summary=str(payload.get("summary", "") or ""),
+                    source=str(payload.get("source", "patch") or "patch"),
+                )
                 self._send_json(res)
+                return
+
+            if parsed.path == "/api/recent-changes/clear":
+                clear_recent_changes()
+                self._send_json({"ok": True, "items": []})
                 return
             if parsed.path == "/api/undo":
                 res = undo_last_change(force=bool(payload.get("force", False)))

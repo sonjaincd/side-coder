@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Side Coder v0.3.7 — Release Card</title>
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --card: #141417;
+      --card-border: #26272d;
+      --code-bg: #1b1c21;
+      --code-border: #2c2e36;
+      --ink: #f4f4f5;
+      --muted: #a1a1aa;
+      --subtle: #71717a;
+      --accent: #ff5d22;
+      --accent-soft: rgba(255, 93, 34, 0.16);
+      --teal: #34d399;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 40px 24px;
+      background: radial-gradient(circle at 50% 0%, #1a1b22 0%, var(--bg) 70%);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    /* 顶部极简截图辅助条（按 H 可隐藏） */
+    .toolbar {
+      position: fixed;
+      top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(24, 24, 28, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      color: #d4d4d8;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 20;
+    }
+    .toolbar.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px);
+    }
+    .toolbar button {
+      background: rgba(255, 255, 255, 0.08);
+      color: #f4f4f5;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .toolbar button:hover { background: rgba(255, 255, 255, 0.16); }
+
+    /* 主宣传卡片（适合 X 信息流 16:10 比例） */
+    .card {
+      width: min(100%, 760px);
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 22px;
+      padding: 44px 48px 40px;
+      box-shadow:
+        0 32px 80px rgba(0, 0, 0, 0.6),
+        inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      position: relative;
+      overflow: hidden;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      top: -120px;
+      right: -120px;
+      width: 320px;
+      height: 320px;
+      background: radial-gradient(circle, rgba(255, 93, 34, 0.14) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 34px;
+      position: relative;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: block;
+    }
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: #1d1e24;
+      border: 1px solid #30323b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e4e4e7;
+    }
+    .version-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--teal);
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.7);
+    }
+
+    h1 {
+      font-size: 48px;
+      line-height: 1.12;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      margin-bottom: 14px;
+      position: relative;
+    }
+    h1.zh {
+      font-size: 44px;
+      line-height: 1.22;
+      letter-spacing: -0.02em;
+    }
+    h1 span { color: var(--accent); }
+
+    .subtitle {
+      font-size: 18px;
+      line-height: 1.55;
+      color: var(--muted);
+      margin-bottom: 30px;
+      max-width: 600px;
+    }
+
+    .codebox {
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      border-radius: 14px;
+      padding: 18px 0;
+      margin-bottom: 30px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.8;
+      overflow-x: auto;
+    }
+    .line {
+      display: flex;
+      padding: 0 22px;
+      white-space: pre;
+    }
+    .line.hl {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding-left: 19px;
+      color: #ffe4d9;
+    }
+    .ln {
+      width: 28px;
+      color: #52525b;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .cm { color: #71717a; }
+    .kw { color: #60a5fa; }
+    .ok { color: var(--teal); }
+    .st { color: #fb923c; }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      padding: 11px 22px;
+      border-radius: 10px;
+      box-shadow: 0 10px 24px rgba(255, 93, 34, 0.28);
+    }
+    .meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      color: var(--subtle);
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar" id="toolbar">
+    <button type="button" id="btn-lang">切换中文</button>
+    <button type="button" id="btn-hide">隐藏顶栏 (H)</button>
+  </div>
+
+  <main class="card">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../brand/side-coder.svg" alt="Side Coder" />
+        <span>Side Coder</span>
+      </div>
+      <div class="version-pill">
+        <span class="version-dot"></span>
+        <span>v0.3.7</span>
+      </div>
+    </header>
+
+    <h1 id="title">Never lose <span>context</span></h1>
+    <p class="subtitle" id="subtitle">
+      New AI chat? Carry your recent edit memory in one click — plus built-in static HTML preview.
+    </p>
+
+    <section class="codebox" id="codebox"></section>
+
+    <footer class="footer">
+      <div class="cta" id="cta">Update to v0.3.7 →</div>
+      <div class="meta">github.com/sonjaincd/side-coder</div>
+    </footer>
+  </main>
+
+  <script>
+    const COPY = {
+      en: {
+        btnLang: '切换中文',
+        btnHide: 'Hide Bar (H)',
+        title: 'Never lose <span>context</span>',
+        subtitle: 'New AI chat? Carry your recent edit memory in one click — plus built-in static HTML preview.',
+        cta: 'Side Coder v0.3.7 →',
+        lines: [
+          { html: '<span class="cm">// Auto-captured on every AI patch</span>' },
+          { html: '<span class="kw">SUMMARY:</span> Upgrade bell drawer to dual tabs &amp; one-click copy' },
+          { html: '' },
+          { html: '<span class="cm">// Starting a fresh chat? Run /recent</span>' },
+          { html: '<span class="st">&gt; /recent</span>  <span class="ok">✓</span> 15 recent edits copied to clipboard', hl: true },
+          { html: '<span class="cm">// Bonus: preview static .html pages right inside the workbench</span>' }
+        ]
+      },
+      zh: {
+        btnLang: 'Switch to EN',
+        btnHide: '隐藏顶栏 (H)',
+        title: '新开对话，<span>秒接进度</span>',
+        subtitle: '新增 /recent 命令与铃铛双 Tab 一键复制最近修改，顺手内置静态 HTML 页面预览。',
+        cta: 'Side Coder v0.3.7 →',
+        lines: [
+          { html: '<span class="cm">// 每次 AI 改完代码，自动沉淀修改摘要</span>' },
+          { html: '<span class="kw">SUMMARY:</span> 升级铃铛为「消息记录 / 最近修改」双 Tab 并支持一键复制' },
+          { html: '' },
+          { html: '<span class="cm">// 换新窗口开聊，Ctrl+K 输入 /recent</span>' },
+          { html: '<span class="st">&gt; /recent</span>  <span class="ok">✓</span> 一键复制最近修改记忆，上下文不断档', hl: true },
+          { html: '<span class="cm">// 顺手加餐：工作台内置静态 HTML 预览，写完页面直接看效果</span>' }
+        ]
+      }
+    };
+
+    let lang = 'en';
+    const titleEl = document.getElementById('title');
+    const subEl = document.getElementById('subtitle');
+    const codeEl = document.getElementById('codebox');
+    const ctaEl = document.getElementById('cta');
+    const btnLang = document.getElementById('btn-lang');
+    const btnHide = document.getElementById('btn-hide');
+    const toolbar = document.getElementById('toolbar');
+
+    function render() {
+      const c = COPY[lang];
+      titleEl.classList.toggle('zh', lang === 'zh');
+      titleEl.innerHTML = c.title;
+      subEl.textContent = c.subtitle;
+      ctaEl.textContent = c.cta;
+      btnLang.textContent = c.btnLang;
+      btnHide.textContent = c.btnHide;
+      codeEl.innerHTML = c.lines.map((item, i) => (
+        `<div class="line${item.hl ? ' hl' : ''}"><span class="ln">${i + 1}</span><span>${item.html}</span></div>`
+      )).join('');
+    }
+
+    btnLang.onclick = () => {
+      lang = lang === 'en' ? 'zh' : 'en';
+      render();
+    };
+    btnHide.onclick = () => toolbar.classList.add('hidden');
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'h' || e.key === 'H') {
+        toolbar.classList.toggle('hidden');
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

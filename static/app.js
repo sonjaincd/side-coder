@@ -13,12 +13,15 @@ let readingModeFiles = new Set();
 const editDrafts = new Map();
 let pendingChanges = [];
 let pendingPatchProject = "";
+let pendingPatchSummary = "";
 let pendingPatchClipHash = "";
 let pendingDeleteChanges = [];
 let pendingDeleteProject = "";
+let pendingDeleteSummary = "";
 let pendingDeleteClipHash = "";
 const READING_EXTS = ['.md', '.markdown', '.txt', '.rst', '.adoc'];
 const MARKDOWN_EXTS = ['.md', '.markdown'];
+const HTML_EXTS = ['.html', '.htm'];
 const BINARY_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
 function isBinaryImageFile(filePath) {
   const lower = String(filePath || '').toLowerCase();
@@ -27,6 +30,10 @@ function isBinaryImageFile(filePath) {
 function isMarkdownFile(filePath) {
   const lower = String(filePath || '').toLowerCase();
   return MARKDOWN_EXTS.some(ext => lower.endsWith(ext));
+}
+function isHtmlFile(filePath) {
+  const lower = String(filePath || '').toLowerCase();
+  return HTML_EXTS.some(ext => lower.endsWith(ext));
 }
 
 const VIEWER_MODULES = [
@@ -73,6 +80,7 @@ let metaInfo = {
   dev_server_auto_restart: false,
   dev_server_pin_hub: false,
   dev_server_running: false,
+  recent_changes: [],
 };
 
 function applyProjectTheme() {
@@ -98,6 +106,7 @@ let themeSyncInFlight = false;
 async function syncProjectThemeFromMeta() {
   if (themeSyncInFlight) return;
   themeSyncInFlight = true;
+  const rcEpoch = recentChangesEpoch;
   try {
     const res = await fetch('/api/meta');
     if (!res.ok) return;
@@ -116,6 +125,10 @@ async function syncProjectThemeFromMeta() {
     metaInfo.readonly = Boolean(latest.readonly);
     metaInfo.custom_ai_rules_global = String(latest.custom_ai_rules_global || '');
     metaInfo.custom_ai_rules_project = String(latest.custom_ai_rules_project || '');
+    if (rcEpoch === recentChangesEpoch && Array.isArray(latest.recent_changes)) {
+      metaInfo.recent_changes = latest.recent_changes;
+      renderRecentChangesBox();
+    }
     if (latest.project_version) {
       metaInfo.project_version = latest.project_version;
     }
@@ -193,6 +206,7 @@ async function init() {
     exit_code: null,
   });
   renderProtocolBox();
+  renderRecentChangesBox();
   renderLangBanner();
   initDuplicateTabGuard();
   await refreshFiles();
@@ -373,6 +387,13 @@ function syncSettingsModal(syncCmdInput = false) {
   }
 
 
+  const rcCb = document.getElementById('set-recent-changes-cb');
+  if (rcCb) rcCb.checked = isRecentChangesEnabled();
+  const rcClearBtn = document.getElementById('set-recent-clear-btn');
+  if (rcClearBtn) {
+    const items = Array.isArray(metaInfo.recent_changes) ? metaInfo.recent_changes : [];
+    rcClearBtn.disabled = isReadOnly() || items.length === 0;
+  }
   const atCb = document.getElementById('set-autotest-cb');
   const atCmd = document.getElementById('set-autotest-cmd');
   if (atCb) atCb.checked = Boolean(metaInfo.auto_test_enabled && metaInfo.auto_test_cmd);
@@ -380,6 +401,94 @@ function syncSettingsModal(syncCmdInput = false) {
     atCmd.value = metaInfo.auto_test_cmd || '';
   }
   syncCustomRulesSettingsUi('none');
+}
+
+const RECENT_CHANGES_ENABLED_KEY = 'code_desk_recent_changes_enabled';
+
+function isRecentChangesEnabled() {
+  try {
+    return localStorage.getItem(RECENT_CHANGES_ENABLED_KEY) !== '0';
+  } catch (e) {
+    return true;
+  }
+}
+
+function setRecentChangesEnabled(enabled) {
+  try {
+    localStorage.setItem(RECENT_CHANGES_ENABLED_KEY, enabled ? '1' : '0');
+  } catch (e) {}
+  renderRecentChangesBox();
+}
+
+function onSettingsRecentChangesToggle(checked) {
+  setRecentChangesEnabled(Boolean(checked));
+}
+
+function formatRecentChangeLine(it) {
+  const tm = (it && it.time) || '';
+  const files = Array.isArray(it && it.files) ? it.files.join(', ') : '';
+  const note = ((it && it.summary) || '').trim() || (it && it.source === 'inline' ? 'inline edit' : ((it && it.source) || 'patch'));
+  return `- [${tm}] ${files} | ${note}`;
+}
+
+function renderRecentChangesBox() {
+  const card = document.getElementById('proto-recent-card');
+  const bodyEl = document.getElementById('proto-recent-body');
+  const statsEl = document.getElementById('proto-recent-stats');
+  if (!card || !bodyEl) return;
+  const items = Array.isArray(metaInfo.recent_changes) ? metaInfo.recent_changes : [];
+  if (!isRecentChangesEnabled() || !items.length) {
+    card.style.display = 'none';
+    bodyEl.textContent = '';
+    if (statsEl) statsEl.textContent = '';
+    return;
+  }
+  const lines = items.map(formatRecentChangeLine);
+  bodyEl.textContent = lines.join('\n');
+  if (statsEl) statsEl.textContent = `(${items.length})`;
+  card.style.display = '';
+}
+
+async function copyRecentChangesAll() {
+  const items = Array.isArray(metaInfo.recent_changes) ? metaInfo.recent_changes : [];
+  if (!items.length) {
+    showToast(t('recentEmpty'), 'info');
+    return;
+  }
+  const text = items.map(formatRecentChangeLine).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(t('recentCopied', { count: items.length }), 'success');
+  } catch (e) {
+    showToast(t('copyFailManual'), 'error');
+  }
+}
+
+async function clearRecentChangesAction() {
+  if (isReadOnly()) { showToast(t('readonlyBlockedToast'), 'warn'); return; }
+  try {
+    const res = await fetch('/api/recent-changes/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast(t('opFail', { err: data.error || `HTTP ${res.status}` }), 'error');
+      return;
+    }
+    recentChangesEpoch++;
+    metaInfo.recent_changes = [];
+    renderRecentChangesBox();
+    syncSettingsModal(false);
+    if (document.getElementById('msg-modal')?.classList.contains('open')) {
+      renderMsgModal();
+    }
+    const isEn = typeof getLang === 'function' && getLang() === 'en';
+    showToast(isEn ? 'Recent changes memory cleared' : '已清空最近修改记忆', 'info');
+  } catch (e) {
+    showToast(t('reqErr', { err: e.message }), 'error');
+  }
 }
 
 const MAX_CUSTOM_AI_RULES_CHARS = 4000;
@@ -1099,13 +1208,18 @@ function loadReadingModeFiles() {
   try {
     const raw = localStorage.getItem(getReadingFilesStorageKey());
     const arr = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(arr)) arr.forEach(f => readingModeFiles.add(f));
+    if (Array.isArray(arr)) {
+      arr.forEach(f => {
+        if (!isHtmlFile(f)) readingModeFiles.add(f);
+      });
+    }
   } catch (e) {}
 }
 
 function saveReadingModeFiles() {
   try {
-    localStorage.setItem(getReadingFilesStorageKey(), JSON.stringify(Array.from(readingModeFiles)));
+    const persistable = Array.from(readingModeFiles).filter(f => !isHtmlFile(f));
+    localStorage.setItem(getReadingFilesStorageKey(), JSON.stringify(persistable));
   } catch (e) {}
 }
 
@@ -1417,10 +1531,30 @@ function renderWelcomeHtml() {
           <span><span class="welcome-kbd">Ctrl+K</span> ${escapeHtml(isEn ? 'Commands' : '命令面板')}</span>
           ${ro ? '' : `<span><span class="welcome-kbd">Ctrl+S</span> ${escapeHtml(isEn ? 'Save Inline Edit' : '保存行内编辑')}</span>`}
         </div>
-        <div class="welcome-sub welcome-clip-hint">${escapeHtml(t('welcomeClipHint'))}</div>
+        <div class="welcome-sub welcome-clip-hint" id="welcome-clip-hint">${getWelcomeClipHintInnerHtml()}</div>
       </div>
     </div>
   `;
+}
+
+function getWelcomeClipHintInnerHtml() {
+  const mode = getClipWatchMode();
+  if (mode === 'off') {
+    return escapeHtml(t('welcomeClipHintOff'));
+  }
+  if (mode === 'auto') {
+    return escapeHtml(t('welcomeClipHintAuto'));
+  }
+  if (mode === 'ultra') {
+    const key = getUltraScope() === 'docs' ? 'welcomeClipHintUltraDocs' : 'welcomeClipHintUltraAll';
+    return `<span style="color:#e3b341; font-weight:500;">${escapeHtml(t(key))}</span>`;
+  }
+  return escapeHtml(t('welcomeClipHintPrompt'));
+}
+
+function updateWelcomeClipHint() {
+  const el = document.getElementById('welcome-clip-hint');
+  if (el) el.innerHTML = getWelcomeClipHintInnerHtml();
 }
 
 function toggleProtocol() {
@@ -2061,6 +2195,7 @@ async function toggleFile(f) {
     const idx = selectedFiles.indexOf(f);
     selectedFiles = selectedFiles.filter(x => x !== f);
     editingFiles.delete(f);
+    if (isHtmlFile(f)) readingModeFiles.delete(f);
     if (activeTabFile === f) {
       activeTabFile = selectedFiles[Math.min(idx, selectedFiles.length - 1)] || '';
     }
@@ -2086,13 +2221,21 @@ async function clearSelection() {
 }
 
 let codeViewRenderSeq = 0;
+let lastRenderedFileHashes = new Map();
 
-async function renderCodeView() {
+async function renderCodeView(options = {}) {
+  const onlyIfChanged = Boolean(options && options.onlyIfChanged);
   const renderSeq = ++codeViewRenderSeq;
   updateClearSelectionBtn();
   const view = document.getElementById('code-view');
   const statsEl = document.getElementById('sel-stats');
   const filesSnapshot = [...selectedFiles];
+  const selectedSnapshotSet = new Set(filesSnapshot);
+  for (const rf of Array.from(readingModeFiles)) {
+    if (isHtmlFile(rf) && !selectedSnapshotSet.has(rf)) {
+      readingModeFiles.delete(rf);
+    }
+  }
   if (filesSnapshot.length === 0) {
     setProtocolCollapsed(false);
   } else if (prevSelectedCount === 0) {
@@ -2100,6 +2243,7 @@ async function renderCodeView() {
   }
   prevSelectedCount = filesSnapshot.length;
   if (!filesSnapshot.length) {
+    lastRenderedFileHashes.clear();
     activeTabFile = '';
     statsEl.textContent = t('statsEmpty');
     statsEl.className = 'stat-pill';
@@ -2129,6 +2273,7 @@ async function renderCodeView() {
 
   const parts = [];
   const viewerMounts = [];
+  const nextFileHashes = new Map();
   let totalChars = 0;
   for (const f of filesSnapshot) {
     let data;
@@ -2139,6 +2284,10 @@ async function renderCodeView() {
       data = { error: e.message || t('netReqFail') };
     }
     if (renderSeq !== codeViewRenderSeq) return;
+    const fileSig = data.error
+      ? `ERR:${data.error}`
+      : (data.base_hash || `LEN:${(data.content || '').length}:${data.size_bytes || 0}`);
+    nextFileHashes.set(f, fileSig);
     const closeBtnHtml = `<button type="button" class="secondary btn-close-file" data-file="${escapeHtml(f)}" title="${escapeHtml(t('tipCloseFile'))}" aria-label="${escapeHtml(t('tipCloseFile'))}">×</button>`;
     const viewer = !data.error ? getViewerModule(f) : null;
     const paneCls = (f === activeTabFile) ? ' code-pane active-pane' : ' code-pane';
@@ -2163,10 +2312,14 @@ async function renderCodeView() {
     if (!data.error) totalChars += content.length;
     const lineCount = content.split('\n').length;
     const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join('\n');
-    const canReadMode = !data.error && isReadableTextFile(f);
+    const isHtml = isHtmlFile(f);
+    const canReadMode = !data.error && (isReadableTextFile(f) || isHtml);
     const isReading = canReadMode && readingModeFiles.has(f);
+    const isEnLang = typeof getLang === 'function' && getLang() === 'en';
+    const readLabel = isHtml ? (isEnLang ? 'Preview' : '预览') : t('btnReadingMode');
+    const readTip = isHtml ? (isEnLang ? 'Preview rendered HTML page' : '预览静态 HTML 页面效果') : t('tipToggleReading');
     const readBtnHtml = canReadMode
-      ? `<div class="mode-seg" role="group"><button type="button" class="btn-mode-seg${isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="read" title="${escapeHtml(t('tipToggleReading'))}">${TREE_ICONS.readMode}<span>${escapeHtml(t('btnReadingMode'))}</span></button><button type="button" class="btn-mode-seg${!isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="code" title="${escapeHtml(t('tipToggleCode'))}">${TREE_ICONS.codeMode}<span>${escapeHtml(t('btnCodeMode'))}</span></button></div>`
+      ? `<div class="mode-seg" role="group"><button type="button" class="btn-mode-seg${isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="read" title="${escapeHtml(readTip)}">${TREE_ICONS.readMode}<span>${escapeHtml(readLabel)}</span></button><button type="button" class="btn-mode-seg${!isReading ? ' active' : ''}" data-file="${escapeHtml(f)}" data-mode="code" title="${escapeHtml(t('tipToggleCode'))}">${TREE_ICONS.codeMode}<span>${escapeHtml(t('btnCodeMode'))}</span></button></div>`
       : '';
     const blockCls = (isReading ? 'code-block reading-mode' : 'code-block') + paneCls;
     const isBinaryImage = isBinaryImageFile(f);
@@ -2196,12 +2349,14 @@ async function renderCodeView() {
         : (isReadOnly()
           ? '<div class="code-header-actions">' + readBtnHtml + closeBtnHtml + '</div>'
           : '<div class="code-header-actions">' + readBtnHtml + '<button class="secondary btn-edit-inline" data-file="' + escapeHtml(f) + '">' + escapeHtml(t('btnEdit')) + '</button>' + closeBtnHtml + '</div>');
-      if (isReading && isMarkdownFile(f) && !data.error) {
+      if (isReading && (isMarkdownFile(f) || isHtml) && !data.error) {
         const mountIdx = viewerMounts.length;
         viewerMounts.push({
           idx: mountIdx,
           file: f,
-          viewer: { loader: () => import('/static/viewers/markdown.js') },
+          viewer: {
+            loader: () => import(isHtml ? '/static/viewers/html.js' : '/static/viewers/markdown.js'),
+          },
           data,
           content,
         });
@@ -2236,6 +2391,17 @@ async function renderCodeView() {
     }
   }
   if (renderSeq !== codeViewRenderSeq) return;
+  if (onlyIfChanged && lastRenderedFileHashes.size === nextFileHashes.size) {
+    let unchanged = true;
+    for (const [k, v] of nextFileHashes.entries()) {
+      if (lastRenderedFileHashes.get(k) !== v) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return;
+  }
+  lastRenderedFileHashes = nextFileHashes;
   const estTokens = Math.round(totalChars / 3.5);
   const tokenLabel = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
   statsEl.textContent = t('statsSelected', {
@@ -2383,7 +2549,7 @@ function bindInlineEditEvents(view) {
       if (targetReading) readingModeFiles.add(f);
       else readingModeFiles.delete(f);
       saveReadingModeFiles();
-      if (isMarkdownFile(f)) {
+      if (isMarkdownFile(f) || isHtmlFile(f)) {
         await renderCodeView();
         return;
       }
@@ -2466,13 +2632,18 @@ async function saveInlineEdit(filePath) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      changes: [{ file: filePath, new_content: ta.value, base_hash: ta.dataset.hash ?? '' }]
+      changes: [{ file: filePath, new_content: ta.value, base_hash: ta.dataset.hash ?? '' }],
+      source: 'inline',
     })
   });
   const data = await res.json();
   if (data.error) {
     showToast(t('saveFail', { err: data.error }), 'error');
     return;
+  }
+  if (Array.isArray(data.recent_changes)) {
+    metaInfo.recent_changes = data.recent_changes;
+    renderRecentChangesBox();
   }
   showToast(t('saveOk', { path: filePath }), 'success');
   editDrafts.delete(filePath);
@@ -2501,6 +2672,10 @@ async function undoLastChange(force = false) {
     showToast(t('undoFail', { err: data.error }), 'error');
     return;
   }
+  if (Array.isArray(data.recent_changes)) {
+    metaInfo.recent_changes = data.recent_changes;
+    renderRecentChangesBox();
+  }
   showToast(t('undoOk', { id: data.backup_id, restored: data.restored.length, deleted: data.deleted.length }), 'success');
   await refreshFiles();
 }
@@ -2516,15 +2691,27 @@ function openPasteModal() {
 function closeModal(id) {
   document.getElementById(id).classList.remove('open');
   if (id === 'dev-modal') stopDevLogPolling();
+  if (id === 'cmd-modal') {
+    cmdActiveIndex = -1;
+    recentChangesEpoch++;
+    const out = document.getElementById('cmd-output');
+    if (out) out.innerHTML = '';
+  }
+  if (id === 'msg-modal') {
+    const list = document.getElementById('msg-list');
+    if (list) list.innerHTML = '';
+  }
   if (id === 'diff-modal') {
     pendingChanges = [];
     pendingPatchProject = "";
+    pendingPatchSummary = "";
     pendingPatchClipHash = "";
     window.__DIFF_APPLY_BLOCKED__ = true;
   }
   if (id === 'delete-confirm-modal') {
     pendingDeleteChanges = [];
     pendingDeleteProject = "";
+    pendingDeleteSummary = "";
     pendingDeleteClipHash = "";
   }
 }
@@ -2583,9 +2770,11 @@ async function previewPatchText(rawText, options = {}) {
   const body = document.getElementById('diff-body');
   pendingChanges = [];
   pendingPatchProject = data.declared_project || "";
+  pendingPatchSummary = data.summary || "";
   pendingPatchClipHash = clipHash;
   pendingDeleteChanges = [];
   pendingDeleteProject = "";
+  pendingDeleteSummary = "";
   pendingDeleteClipHash = "";
 
   if (data.error) {
@@ -2628,6 +2817,7 @@ async function previewPatchText(rawText, options = {}) {
     const deleteProject = data.declared_project || "";
     pendingDeleteChanges = deleteList;
     pendingDeleteProject = deleteProject;
+    pendingDeleteSummary = data.summary || "";
     pendingDeleteClipHash = clipHash;
     const descEl = document.getElementById('delete-confirm-desc');
     const listEl = document.getElementById('delete-confirm-list');
@@ -2660,6 +2850,15 @@ async function previewPatchText(rawText, options = {}) {
       '</div>';
   }
 
+  const summaryText = (pendingPatchSummary || '').trim();
+  if (summaryText) {
+    html += `
+      <div style="margin-bottom:10px; padding:8px 12px; border-left:3px solid var(--sc-accent, #38bdf8); background:rgba(56,189,248,0.08); border-radius:4px; line-height:1.5;">
+        <div style="font-size:13px; font-weight:500;">💡 ${escapeHtml(summaryText)}</div>
+        <div class="muted" style="font-size:12px; margin-top:2px;">${escapeHtml(t('diffSummaryFiles', { count: data.items.length }))}</div>
+      </div>
+    `;
+  }
   for (const item of data.items) {
     if (!item.ok) {
       hasError = true;
@@ -2784,10 +2983,12 @@ async function previewPatchText(rawText, options = {}) {
   if (canUltraApply) {
     const ultraChanges = [...pendingChanges];
     const ultraProject = pendingPatchProject;
+    const ultraSummary = pendingPatchSummary;
     pendingChanges = [];
     pendingPatchProject = "";
+    pendingPatchSummary = "";
     pendingPatchClipHash = "";
-    await applyChanges(ultraChanges, ultraProject, clipHash);
+    await applyChanges(ultraChanges, ultraProject, clipHash, ultraSummary);
     return;
   }
   body.innerHTML = html;
@@ -2873,16 +3074,17 @@ async function confirmDeleteChanges() {
   if (!modal || !modal.classList.contains('open')) return;
   const changesToDelete = [...pendingDeleteChanges];
   const projectToDelete = pendingDeleteProject;
+  const summaryToDelete = pendingDeleteSummary;
   const clipHashToDelete = pendingDeleteClipHash;
   if (!changesToDelete.length || !changesToDelete.every(ch => ch && ch.mode === 'DELETE')) {
     closeModal('delete-confirm-modal');
     return;
   }
   closeModal('delete-confirm-modal');
-  await applyChanges(changesToDelete, projectToDelete, clipHashToDelete);
+  await applyChanges(changesToDelete, projectToDelete, clipHashToDelete, summaryToDelete);
 }
 
-async function applyChanges(changesOverride = null, projectOverride = null, clipHashOverride = '') {
+async function applyChanges(changesOverride = null, projectOverride = null, clipHashOverride = '', summaryOverride = '') {
   const isOverride = Array.isArray(changesOverride);
   if (!isOverride) {
     const diffModal = document.getElementById('diff-modal');
@@ -2892,6 +3094,7 @@ async function applyChanges(changesOverride = null, projectOverride = null, clip
   }
   const changesToApply = isOverride ? changesOverride : [...pendingChanges];
   const projectToApply = isOverride ? (projectOverride || '') : pendingPatchProject;
+  const summaryToUse = isOverride ? (summaryOverride || '') : pendingPatchSummary;
   const clipHashToUse = isOverride ? (clipHashOverride || '') : pendingPatchClipHash;
   if (!changesToApply.length) return;
   if (autoTestSaving) {
@@ -2904,7 +3107,7 @@ async function applyChanges(changesOverride = null, projectOverride = null, clip
     const res = await fetch('/api/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project: projectToApply, changes: changesToApply })
+      body: JSON.stringify({ project: projectToApply, summary: summaryToUse, changes: changesToApply })
     });
     data = await res.json();
   } catch (e) {
@@ -2916,6 +3119,10 @@ async function applyChanges(changesOverride = null, projectOverride = null, clip
   if (data.error) {
     showToast(t('writeFail', { err: data.error }), 'error');
     return;
+  }
+  if (Array.isArray(data.recent_changes)) {
+    metaInfo.recent_changes = data.recent_changes;
+    renderRecentChangesBox();
   }
   const willAutoTest = Boolean(metaInfo.auto_test_enabled && (metaInfo.auto_test_cmd || '').trim());
   const shortCmd = lastRunCommand.length > 26 ? lastRunCommand.slice(0, 26) + '…' : lastRunCommand;
@@ -2929,12 +3136,38 @@ async function applyChanges(changesOverride = null, projectOverride = null, clip
   if (deletedList.length) {
     selectedFiles = selectedFiles.filter(f => !deletedList.some(d => f === d || f.startsWith(d + '/')));
   }
+  const existingBeforeSet = new Set(allFiles.map(normalizePatchFilePath));
+  const newlyCreatedFiles = (data.written || [])
+    .map(normalizePatchFilePath)
+    .filter(f => f && !existingBeforeSet.has(f));
+  if (newlyCreatedFiles.length) {
+    for (const f of newlyCreatedFiles) {
+      if (!selectedFiles.includes(f)) {
+        selectedFiles.push(f);
+      }
+      const segs = f.split('/');
+      for (let i = 1; i < segs.length; i++) {
+        collapsedDirs.delete(segs.slice(0, i).join('/'));
+      }
+    }
+    activeTabFile = newlyCreatedFiles[newlyCreatedFiles.length - 1];
+  }
   const summaryParts = [];
   if ((data.written || []).length) summaryParts.push(t('summaryWritten', { count: data.written.length }));
   if (deletedList.length) summaryParts.push(t('summaryDeleted', { count: deletedList.length }));
   const changedFiles = [...(data.written || []), ...deletedList];
   const updatedProjectLang = (data.written || []).some(f => normalizePatchFilePath(f) === '.sidecoder-lang.json');
-  showToast(t('applyDoneToast', { summary: summaryParts.join(', ') || t('summaryNoChange'), backup: data.backup_dir }), 'success', runAction);
+  let doneMsg = t('applyDoneToast', { summary: summaryParts.join(', ') || t('summaryNoChange'), backup: data.backup_dir });
+  const cleanPatchSummary = (summaryToUse || '').trim();
+  if (cleanPatchSummary) {
+    const nlIdx = doneMsg.indexOf('\n');
+    if (nlIdx >= 0) {
+      doneMsg = doneMsg.slice(0, nlIdx) + '\n💡 ' + cleanPatchSummary + doneMsg.slice(nlIdx);
+    } else {
+      doneMsg += '\n💡 ' + cleanPatchSummary;
+    }
+  }
+  showToast(doneMsg, 'success', runAction);
   if (!isOverride) {
     closeModal('diff-modal');
   }
@@ -3192,8 +3425,74 @@ function updateMsgBadge() {
   btn.innerHTML = messageHistory.length ? `${MSG_BELL_SVG}<span>${messageHistory.length}</span>` : MSG_BELL_SVG;
 }
 
-function openMsgModal() {
+let activeMsgTab = 'session';
+let recentChangesEpoch = 0;
+
+async function syncRecentChangesForModal() {
+  const epoch = ++recentChangesEpoch;
+  try {
+    const res = await fetch('/api/recent-changes');
+    const data = await res.json().catch(() => ({}));
+    if (epoch !== recentChangesEpoch) return;
+    if (!res.ok || data.error) return;
+    if (Array.isArray(data.items)) {
+      metaInfo.recent_changes = data.items;
+      renderRecentChangesBox();
+      if (document.getElementById('msg-modal')?.classList.contains('open')) {
+        renderMsgModal();
+      }
+    }
+  } catch (e) {}
+}
+
+function renderMsgModal() {
   const list = document.getElementById('msg-list');
+  if (!list) return;
+  const recentItems = Array.isArray(metaInfo.recent_changes) ? metaInfo.recent_changes : [];
+  const isRecent = activeMsgTab === 'recent';
+
+  const tabSession = document.getElementById('msg-tab-session');
+  const tabRecent = document.getElementById('msg-tab-recent');
+  if (tabSession) {
+    tabSession.classList.toggle('active', !isRecent);
+    tabSession.textContent = t('msgTabSession') + (messageHistory.length ? ` (${messageHistory.length})` : '');
+  }
+  if (tabRecent) {
+    tabRecent.classList.toggle('active', isRecent);
+    tabRecent.textContent = t('msgTabRecent') + (recentItems.length ? ` (${recentItems.length})` : '');
+  }
+
+  const copyBtn = document.getElementById('msg-copy-recent-btn');
+  if (copyBtn) {
+    copyBtn.style.display = (isRecent && recentItems.length > 0) ? '' : 'none';
+  }
+  const clearBtn = document.getElementById('msg-clear-btn');
+  if (clearBtn) {
+    clearBtn.disabled = isRecent ? (isReadOnly() || recentItems.length === 0) : (messageHistory.length === 0);
+  }
+
+  if (isRecent) {
+    if (!recentItems.length) {
+      list.innerHTML = `<div class="muted" style="padding:12px 0;">${escapeHtml(t('recentEmpty'))}</div>`;
+      return;
+    }
+    list.innerHTML = [...recentItems].reverse().map(it => {
+      const files = Array.isArray(it.files) ? it.files : [];
+      const note = (it.summary || '').trim() || (it.source === 'inline' ? 'inline edit' : (it.source || 'patch'));
+      const dotType = it.source === 'undo' ? 'warn' : 'success';
+      const fileTags = files.map(f =>
+        `<span style="display:inline-block; font-family:Consolas,monospace; font-size:11px; line-height:1.4; padding:1px 6px; border-radius:4px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.08); opacity:0.85;">${escapeHtml(f)}</span>`
+      ).join('');
+      return `<div class="msg-item" style="white-space:normal; align-items:flex-start; gap:12px; padding:10px 0;">`
+        + `<div class="msg-meta" style="flex-shrink:0; padding-top:2px;"><span class="msg-dot ${dotType}"></span><span>${escapeHtml(it.time || '')}</span></div>`
+        + `<div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:5px;">`
+        + `<div style="font-size:13px; line-height:1.45; word-break:break-word;">💡 ${escapeHtml(note)}</div>`
+        + (fileTags ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${fileTags}</div>` : '')
+        + `</div></div>`;
+    }).join('');
+    return;
+  }
+
   if (!messageHistory.length) {
     list.innerHTML = `<div class="muted" style="padding:12px 0;">${escapeHtml(t('msgEmpty'))}</div>`;
   } else {
@@ -3219,13 +3518,37 @@ function openMsgModal() {
       };
     });
   }
+}
+
+function switchMsgTab(tab) {
+  activeMsgTab = tab === 'recent' ? 'recent' : 'session';
+  renderMsgModal();
+  if (activeMsgTab === 'recent') {
+    syncRecentChangesForModal();
+  }
+}
+
+function openMsgModal(tab = '') {
+  if (tab === 'session' || tab === 'recent') {
+    activeMsgTab = tab;
+  }
+  renderMsgModal();
   document.getElementById('msg-modal').classList.add('open');
+  syncRecentChangesForModal();
+}
+
+async function clearActiveMsgTab() {
+  if (activeMsgTab === 'recent') {
+    await clearRecentChangesAction();
+    return;
+  }
+  clearMessages();
 }
 
 function clearMessages() {
   messageHistory = [];
   updateMsgBadge();
-  openMsgModal();
+  renderMsgModal();
 }
 
 async function openGitModal() {
@@ -4319,6 +4642,7 @@ function renderCmdHelp() {
     ['/load <name>', t('cmdLoadDesc')],
     ['/log <path>', t('cmdLogDesc')],
     ['/msg', t('cmdMsgDesc')],
+    ['/recent', t('cmdRecentDesc')],
     ['/refresh', t('cmdRefreshDesc')],
     ['/run <cmd>', t('cmdRunDesc')],
     ['/save <name>', t('cmdSaveDesc')],
@@ -4640,6 +4964,48 @@ async function runCmdPalette(raw) {
     return;
   }
 
+  if (cmd === '/recent' || cmd === 'recent') {
+    const epoch = ++recentChangesEpoch;
+    out.innerHTML = `<div class="muted" style="padding:8px 10px;">${escapeHtml(t('recentLoading'))}</div>`;
+    try {
+      const res = await fetch('/api/recent-changes');
+      const data = await res.json().catch(() => ({}));
+      if (epoch !== recentChangesEpoch) return;
+      if (!document.getElementById('cmd-modal')?.classList.contains('open')) return;
+      if (!res.ok || data.error) {
+        out.innerHTML = `<div class="err-box">${escapeHtml(t('readFail', { err: data.error || `HTTP ${res.status}` }))}</div>`;
+        return;
+      }
+      const items = Array.isArray(data.items) ? data.items : [];
+      metaInfo.recent_changes = items;
+      renderRecentChangesBox();
+      if (!items.length) {
+        out.innerHTML = `<div class="muted" style="padding:8px 10px;">${escapeHtml(t('recentEmpty'))}</div>`;
+        return;
+      }
+      const header = `<div style="display:flex; justify-content:space-between; align-items:center; padding:4px 8px 8px; border-bottom:1px solid #333; margin-bottom:6px;">
+        <span class="muted">${escapeHtml(t('recentCount', { count: items.length }))}</span>
+        <button class="secondary" style="padding:2px 8px; font-size:12px;" onclick="copyRecentChangesAll()">${escapeHtml(t('btnCopyAll'))}</button>
+      </div>`;
+      const rows = [...items].reverse().map(it => {
+        const filesStr = Array.isArray(it.files) ? it.files.join(', ') : '';
+        const note = (it.summary || '').trim() || (it.source === 'inline' ? 'inline edit' : (it.source || 'patch'));
+        return `<div class="cmd-proj">
+          <div class="cmd-proj-top" style="justify-content:space-between; gap:8px;">
+            <span class="cmd-key" style="word-break:break-all;">${escapeHtml(filesStr)}</span>
+            <span class="muted" style="flex-shrink:0; font-size:11px;">${escapeHtml(it.time || '')}</span>
+          </div>
+          <div style="font-size:12px; margin-top:2px; word-break:break-word;">${escapeHtml(note)}</div>
+        </div>`;
+      }).join('');
+      out.innerHTML = header + rows;
+    } catch (e) {
+      if (epoch !== recentChangesEpoch) return;
+      if (!document.getElementById('cmd-modal')?.classList.contains('open')) return;
+      out.innerHTML = `<div class="err-box">${escapeHtml(t('readFail', { err: e.message }))}</div>`;
+    }
+    return;
+  }
   if (cmd === '/msg') {
     closeModal('cmd-modal');
     openMsgModal();
@@ -4823,6 +5189,7 @@ function updateClipWatchBtn() {
       ? `Clipboard Watch: ${modeLabel} (click to cycle ${cycleHint})`
       : `剪贴板感应：${modeLabel}（点击切换：${cycleHint}）`;
   }
+  updateWelcomeClipHint();
 }
 
 async function syncClipboardBaseline() {
@@ -5158,7 +5525,7 @@ function refreshSelectedFilesOnFocus() {
   const now = Date.now();
   if (now - lastFocusFileRefreshAt < 1500) return;
   lastFocusFileRefreshAt = now;
-  renderCodeView();
+  renderCodeView({ onlyIfChanged: true });
 }
 
 window.addEventListener('focus', () => {

@@ -80,6 +80,12 @@
         </div>
         <pre class="proto-body" id="proto-tree-body" style="white-space:pre; overflow-x:auto;"></pre>
       </div>
+      <div class="proto-card" id="proto-recent-card" style="display:none;">
+        <div class="proto-head">
+          <span><strong>RECENT CHANGES</strong> <span class="muted" id="proto-recent-stats"></span></span>
+        </div>
+        <pre class="proto-body" id="proto-recent-body" style="white-space:pre-wrap;"></pre>
+      </div>
     </div>
     <div class="workspace-layer" id="workspace-layer">
       <div id="dup-tab-banner" style="display:none; margin:10px 16px 0; padding:8px 12px; border-radius:6px; border:1px solid rgba(227,179,65,0.55); background:rgba(210,153,34,0.14); color:#e3b341; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; flex-shrink:0;">
@@ -171,11 +177,15 @@
 <!-- 历史消息弹窗 -->
 <div class="modal-mask" id="msg-modal">
   <div class="modal" style="max-width:640px;">
-    <div class="modal-head">
-      <span data-i18n="msgTitle">消息记录</span>
-      <div style="display:flex; gap:8px;">
-        <button class="secondary" data-i18n="msgClear" onclick="clearMessages()">清空记录</button>
-        <button class="secondary" data-i18n="btnClose" onclick="closeModal('msg-modal')">关闭</button>
+    <div class="modal-head" style="gap:10px; flex-wrap:wrap;">
+      <div class="settings-seg" role="tablist">
+        <button type="button" id="msg-tab-session" class="secondary active" onclick="switchMsgTab('session')" data-i18n="msgTabSession">消息记录</button>
+        <button type="button" id="msg-tab-recent" class="secondary" onclick="switchMsgTab('recent')" data-i18n="msgTabRecent">最近修改</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-left:auto;">
+        <button type="button" class="secondary" id="msg-copy-recent-btn" style="display:none;" data-i18n="btnCopyAll" onclick="copyRecentChangesAll()">复制全部</button>
+        <button type="button" class="secondary" id="msg-clear-btn" data-i18n="msgClear" onclick="clearActiveMsgTab()">清空记录</button>
+        <button type="button" class="secondary" data-i18n="btnClose" onclick="closeModal('msg-modal')">关闭</button>
       </div>
     </div>
     <div class="modal-body" id="msg-list"></div>
@@ -334,6 +344,19 @@
               <option value="docs">仅文本文档</option>
               <option value="all">全部文件</option>
             </select>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="settings-info">
+            <div class="settings-label" data-i18n="settingsRecentChangesLabel">AI 最近修改记忆</div>
+            <div class="settings-desc" data-i18n="settingsRecentChangesDesc">在底层常驻最近 15 条修改摘要，方便新对话无缝接力（界面不可见，AI 可见）</div>
+          </div>
+          <div class="settings-control" style="display:flex; align-items:center; gap:8px;">
+            <button type="button" class="secondary" id="set-recent-clear-btn" style="padding:3px 8px; font-size:12px;" onclick="clearRecentChangesAction()" data-i18n="settingsRecentChangesClearBtn">清空</button>
+            <label class="status-switch">
+              <input type="checkbox" id="set-recent-changes-cb" onchange="onSettingsRecentChangesToggle(this.checked)">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
           </div>
         </div>
         <div class="settings-row settings-row-col">

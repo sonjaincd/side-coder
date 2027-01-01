@@ -1021,6 +1021,9 @@
       return (saved === 'zh' || saved === 'en') ? saved : detectBrowserLang();
     })();
     let projects = [];
+    let lastProjectsSig = '';
+    let isPointerDownOnGrid = false;
+    let pendingGridRender = false;
     let onlyRunning = false;
     let themeEnabled = true;
     let defaultTab = 'projects';
@@ -1240,6 +1243,25 @@
         closeThemePopover();
       }
     });
+
+    document.addEventListener('pointerdown', (e) => {
+      const grid = document.getElementById('grid');
+      if (grid && grid.contains(e.target)) {
+        isPointerDownOnGrid = true;
+      }
+    }, true);
+
+    function releaseGridPointer() {
+      if (!isPointerDownOnGrid) return;
+      isPointerDownOnGrid = false;
+      if (pendingGridRender) {
+        pendingGridRender = false;
+        setTimeout(() => renderProjects(), 0);
+      }
+    }
+    window.addEventListener('pointerup', releaseGridPointer, true);
+    window.addEventListener('pointercancel', releaseGridPointer, true);
+    window.addEventListener('blur', releaseGridPointer);
 
     function getActiveLangBtnLabel() {
       if (savedHubLang && savedHubLang !== 'auto') {
@@ -1553,12 +1575,21 @@
       }).join('');
     }
 
-    async function refreshProjects() {
+    async function refreshProjects(forceRender = true) {
       if (hubStopped) return;
       try {
         const res = await fetch('/api/hub/projects');
         const data = await res.json();
-        projects = data.projects || [];
+        const nextProjects = data.projects || [];
+        const nextSig = JSON.stringify(nextProjects);
+        const changed = nextSig !== lastProjectsSig;
+        projects = nextProjects;
+        lastProjectsSig = nextSig;
+        if (!forceRender && !changed) return;
+        if (!forceRender && isPointerDownOnGrid) {
+          pendingGridRender = true;
+          return;
+        }
         renderProjects();
       } catch (e) {
         if (!hubStopped) showToast(e.message, 'error');
@@ -2062,7 +2093,7 @@
         openOnboardingModal(0);
       }
       pollTimer = setInterval(() => {
-        if (!document.hidden && !hubStopped) refreshProjects();
+        if (!document.hidden && !hubStopped) refreshProjects(false);
       }, 5000);
     }
 
