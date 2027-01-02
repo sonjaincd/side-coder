@@ -101,6 +101,41 @@ class TestGitIntegration(unittest.TestCase):
         rc_after, _, _ = real_run_git_cmd(["config", "--local", "--get", "user.name"])
         self.assertNotEqual(rc_after, 0)
 
+    def test_subdir_workspace_status_commit_and_rename(self):
+        sub = self.root / "subproj"
+        sub.mkdir()
+        (self.root / "outer.txt").write_text("outer1\n", encoding="utf-8")
+        (sub / "inside.txt").write_text("in1\n", encoding="utf-8")
+        (sub / "old_name.txt").write_text("old1\n", encoding="utf-8")
+        side_server.run_git_cmd(["add", "-A"])
+        side_server.run_git_cmd(["commit", "-m", "add subdir files"])
+
+        side_server.ROOT_DIR = sub.resolve()
+        (self.root / "outer.txt").write_text("outer2\n", encoding="utf-8")
+        (sub / "inside.txt").write_text("in2\n", encoding="utf-8")
+
+        status_map = side_server.get_git_file_status_map()
+        self.assertEqual(status_map, {"inside.txt": "M"})
+
+        status = side_server.get_git_status()
+        self.assertEqual([it["path"] for it in status["items"]], ["inside.txt"])
+
+        side_server.git_commit_and_push("update inside", push=False, files=["inside.txt"])
+        _, committed_files, _ = side_server.run_git_cmd(["show", "--name-only", "--pretty=format:", "HEAD"])
+        self.assertEqual(committed_files.splitlines(), ["subproj/inside.txt"])
+
+        side_server.run_git_cmd(["mv", "old_name.txt", "new_name.txt"])
+        ren_status = side_server.get_git_status()
+        ren_items = [it for it in ren_status["items"] if it["path"] == "new_name.txt"]
+        self.assertEqual(len(ren_items), 1)
+        self.assertEqual(ren_items[0].get("old_path"), "old_name.txt")
+
+        side_server.git_commit_and_push("rename inside", push=False, files=["old_name.txt", "new_name.txt"])
+        _, ls_files, _ = side_server.run_git_cmd(["ls-files"])
+        tracked = set(ls_files.splitlines())
+        self.assertIn("new_name.txt", tracked)
+        self.assertNotIn("old_name.txt", tracked)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 let allFiles = [];
 let allDirs = [];
 let allFileMtimes = {};
+let allGitStatus = {};
 const FILE_SORT_STORAGE_KEY = 'code_desk_file_sort';
 let fileSortMode = 'name';
 let selectedFiles = [];
@@ -1724,6 +1725,7 @@ async function refreshFiles() {
   allFiles = data.files || [];
   allDirs = data.dirs || [];
   allFileMtimes = data.mtimes || {};
+  allGitStatus = (data.git_status && typeof data.git_status === 'object') ? data.git_status : {};
   if (!initialCollapseApplied) {
     initialCollapseApplied = true;
     if (allFiles.length > 100) {
@@ -2139,6 +2141,20 @@ function renderTreeNode(node, container, prefix, depth, forceExpand) {
     div.appendChild(cb);
     div.appendChild(icon);
     div.appendChild(nameSpan);
+    const gitSt = Object.hasOwn(allGitStatus, item.path) ? allGitStatus[item.path] : '';
+    if (gitSt) {
+      const stSpan = document.createElement('span');
+      stSpan.className = `git-file-status git-st-${gitSt}`;
+      stSpan.textContent = gitSt;
+      const isEn = typeof getLang === 'function' && getLang() === 'en';
+      const stLabels = isEn
+        ? { M: 'Modified', U: 'Untracked', A: 'Added', R: 'Renamed', D: 'Deleted' }
+        : { M: '已修改', U: '未跟踪', A: '已新增', R: '已重命名', D: '已删除' };
+      const gitTip = `Git: ${stLabels[gitSt] || gitSt}`;
+      stSpan.title = gitTip;
+      div.title = `${item.path} (${gitTip})`;
+      div.appendChild(stSpan);
+    }
     if (!isReadOnly()) div.appendChild(actions);
 
     div.onclick = () => {
@@ -2706,7 +2722,7 @@ async function saveInlineEdit(filePath) {
   showToast(t('saveOk', { path: filePath }), 'success');
   editDrafts.delete(filePath);
   editingFiles.delete(filePath);
-  await renderCodeView();
+  await refreshFiles();
   triggerAutoRestartIfEnabled();
   triggerAutoTestIfEnabled([filePath]);
 }
@@ -3946,6 +3962,7 @@ async function submitGitAction(shouldPush) {
       : t('gitActCommitOnly');
     showToast(t('gitDoneToast', { action: actionLabel, branch: data.branch }), 'success');
     closeModal('git-modal');
+    await refreshFiles();
   } catch (e) {
     showToast(t('gitErrToast', { err: e.message }), 'error');
   } finally {

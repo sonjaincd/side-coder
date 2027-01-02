@@ -112,6 +112,14 @@ body.project-themed .proto-card { border-color: var(--sc-sidebar-border, #2b5278
 body.project-themed .proto-head { background-color: #252526; background-image: linear-gradient(var(--sc-active-bg, transparent), var(--sc-active-bg, transparent)); color: var(--sc-accent, #9cdcfe); }
 body.project-themed .proto-body { border-top-color: var(--sc-sidebar-border, #2b5278); }
 .file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.git-file-status { font-family: Consolas, Monaco, monospace; font-size: 11px; font-weight: 700; line-height: 1; padding: 0 2px; flex-shrink: 0; opacity: 0.85; }
+.git-file-status.git-st-M { color: #e2c08d; }
+.git-file-status.git-st-U,
+.git-file-status.git-st-A,
+.git-file-status.git-st-R { color: #73c991; }
+.git-file-status.git-st-D { color: #c74e39; }
+.file-item:hover .git-file-status,
+.file-item.renaming .git-file-status { display: none; }
 .file-actions { display: none; gap: 4px; margin-left: auto; }
 .file-item:hover .file-actions { display: flex; }
 .file-actions .icon-btn { padding: 2px 4px; font-size: 11px; background: #2d2d2d; display: inline-flex; align-items: center; justify-content: center; }
@@ -394,6 +402,11 @@ body.theme-light .folder-arrow,
 body.theme-light .tree-icon { color: #5f6368; }
 body.theme-light .file-item.selected { background: #d3e3fd; color: #041e49; }
 body.theme-light .file-item.selected .tree-icon { color: #041e49; }
+body.theme-light .git-file-status.git-st-M { color: #895503; }
+body.theme-light .git-file-status.git-st-U,
+body.theme-light .git-file-status.git-st-A,
+body.theme-light .git-file-status.git-st-R { color: #188038; }
+body.theme-light .git-file-status.git-st-D { color: #c5221f; }
 body.theme-light .folder-actions .icon-btn,
 body.theme-light .file-actions .icon-btn { background: #ffffff; color: #444746; }
 body.theme-light .folder-actions .icon-btn:hover,

@@ -1825,6 +1825,61 @@ def _is_tool_internal_path(path_str: str) -> bool:
     )
 
 
+def _repo_path_to_workspace_rel(repo_root: Path, repo_rel: str) -> str | None:
+    clean = str(repo_rel or "").replace("\\", "/")
+    if not clean:
+        return None
+    try:
+        return (repo_root / clean).resolve().relative_to(ROOT_DIR.resolve()).as_posix()
+    except Exception:
+        return None
+
+
+def get_git_file_status_map() -> dict[str, str]:
+    try:
+        rc_top, top_out, _ = run_git_cmd(
+            ["rev-parse", "--show-toplevel"], timeout=4
+        )
+        if rc_top != 0 or not top_out:
+            return {}
+        repo_root = Path(top_out).resolve()
+        rc, status_out, _ = run_git_cmd(
+            ["status", "--porcelain", "-z", "-uall"], timeout=4, strip=False
+        )
+    except Exception:
+        return {}
+    if rc != 0 or not status_out:
+        return {}
+
+    status_map: dict[str, str] = {}
+    entries = status_out.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if not entry or len(entry) < 4:
+            continue
+        code = entry[:2]
+        path_str = entry[3:].replace("\\", "/")
+        if code[0] in ("R", "C") and i < len(entries):
+            i += 1
+        rel_path = _repo_path_to_workspace_rel(repo_root, path_str)
+        if not rel_path or _is_tool_internal_path(rel_path):
+            continue
+        if code == "??":
+            badge = "U"
+        elif "D" in code:
+            badge = "D"
+        elif "R" in code:
+            badge = "R"
+        elif code[0] == "A":
+            badge = "A"
+        else:
+            badge = "M"
+        status_map[rel_path] = badge
+    return status_map
+
+
 def get_git_status() -> dict:
     rc, out, _ = run_git_cmd(["rev-parse", "--is-inside-work-tree"], timeout=8)
     if rc != 0 or out != "true":
@@ -1832,6 +1887,8 @@ def get_git_status() -> dict:
             "is_repo": False,
             "message": "This directory is not a Git repository (run `git init` in terminal first).",
         }
+    rc_top, top_out, _ = run_git_cmd(["rev-parse", "--show-toplevel"], timeout=8)
+    repo_root = Path(top_out).resolve() if (rc_top == 0 and top_out) else ROOT_DIR.resolve()
 
     rc_b, branch, _ = run_git_cmd(["rev-parse", "--abbrev-ref", "HEAD"], timeout=8)
     if rc_b != 0 or not branch:
@@ -1870,17 +1927,21 @@ def get_git_status() -> dict:
         if code[0] in ("R", "C") and i < len(entries):
             old_path = entries[i]
             i += 1
-        if _is_tool_internal_path(path_str) and (not old_path or _is_tool_internal_path(old_path)):
+        rel_path = _repo_path_to_workspace_rel(repo_root, path_str)
+        if not rel_path:
             continue
-        raw_line = f"{code} {old_path} -> {path_str}" if old_path else f"{code} {path_str}"
+        rel_old_path = _repo_path_to_workspace_rel(repo_root, old_path) if old_path else None
+        if _is_tool_internal_path(rel_path) and (not rel_old_path or _is_tool_internal_path(rel_old_path)):
+            continue
+        raw_line = f"{code} {rel_old_path} -> {rel_path}" if rel_old_path else f"{code} {rel_path}"
         changes.append(raw_line)
-        item: dict = {"status": code.strip() or "M", "path": path_str, "raw": raw_line}
-        if old_path:
-            item["old_path"] = old_path
-        if is_sensitive_file(path_str):
+        item: dict = {"status": code.strip() or "M", "path": rel_path, "raw": raw_line}
+        if rel_old_path and not _is_tool_internal_path(rel_old_path):
+            item["old_path"] = rel_old_path
+        if is_sensitive_file(rel_path):
             item["is_sensitive"] = True
         try:
-            fpath = ROOT_DIR / path_str
+            fpath = ROOT_DIR / rel_path
             if fpath.is_file():
                 fsize = fpath.stat().st_size
                 if fsize >= large_threshold:
@@ -2017,7 +2078,13 @@ def git_commit_and_push(message: str, push: bool = False, files: list[str] | Non
 
     committed = False
     if files is not None:
-        selected = [f for f in files if isinstance(f, str) and f.strip() and not _is_tool_internal_path(f)]
+        selected: list[str] = []
+        for f in files:
+            if not isinstance(f, str) or not f.strip():
+                continue
+            norm_f = safe_resolve(f).relative_to(ROOT_DIR.resolve()).as_posix()
+            if not _is_tool_internal_path(norm_f) and norm_f not in selected:
+                selected.append(norm_f)
         if selected:
             if not msg:
                 raise ValueError("Commit message is required.")
@@ -2040,22 +2107,20 @@ def git_commit_and_push(message: str, push: bool = False, files: list[str] | Non
         elif not push:
             raise ValueError("No files selected to commit.")
     else:
-        rc_add, _, err_add = run_git_cmd(
-            [
-                "add", "-A", "--", ".",
-                ":(exclude).code_desk_bak",
-                f":(exclude){TRASH_DIR_NAME}",
-                ":(exclude).code_desk.json",
-            ],
-            timeout=15,
-        )
+        workspace_specs = [
+            ".",
+            ":(exclude).code_desk_bak",
+            f":(exclude){TRASH_DIR_NAME}",
+            ":(exclude).code_desk.json",
+        ]
+        rc_add, _, err_add = run_git_cmd(["add", "-A", "--", *workspace_specs], timeout=15)
         if rc_add != 0:
             raise ValueError(f"git add failed: {err_add}")
-        _, staged_out, _ = run_git_cmd(["diff", "--cached", "--name-only"], timeout=10)
+        _, staged_out, _ = run_git_cmd(["diff", "--cached", "--name-only", "--", *workspace_specs], timeout=10)
         if staged_out.strip():
             if not msg:
                 raise ValueError("Commit message is required.")
-            rc_c, out_c, err_c = run_git_cmd(["commit", "-m", msg], timeout=15)
+            rc_c, out_c, err_c = run_git_cmd(["commit", "-m", msg, "--", *workspace_specs], timeout=15)
             if rc_c != 0:
                 raise ValueError(f"git commit failed: {err_c or out_c}")
             committed = True
@@ -2964,7 +3029,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/files":
             files, dirs, mtimes = list_project_entries_with_mtime()
-            self._send_json({"files": files, "dirs": dirs, "mtimes": mtimes})
+            self._send_json({
+                "files": files,
+                "dirs": dirs,
+                "mtimes": mtimes,
+                "git_status": get_git_file_status_map(),
+            })
             return
         if parsed.path == "/api/trash":
             self._send_json({"items": list_trash_items()})
