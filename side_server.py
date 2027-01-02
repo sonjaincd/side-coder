@@ -1979,11 +1979,29 @@ def git_set_identity(name: str, email: str) -> dict:
     clean_email = str(email or "").strip()
     if not clean_name or not clean_email:
         raise ValueError("Both Git user.name and user.email are required.")
-    rc1, out1, err1 = run_git_cmd(["config", "user.name", clean_name], timeout=8)
+    rc_prev, prev_local_name, _ = run_git_cmd(["config", "--local", "--get", "user.name"], timeout=8)
+    has_prev_local_name = rc_prev == 0
+
+    rc1, out1, err1 = run_git_cmd(["config", "--local", "user.name", clean_name], timeout=8)
     if rc1 != 0:
         raise ValueError(err1 or out1 or "Failed to set git user.name.")
-    rc2, out2, err2 = run_git_cmd(["config", "user.email", clean_email], timeout=8)
+
+    def _rollback_local_name():
+        try:
+            if has_prev_local_name:
+                run_git_cmd(["config", "--local", "user.name", prev_local_name], timeout=8)
+            else:
+                run_git_cmd(["config", "--local", "--unset", "user.name"], timeout=8)
+        except Exception:
+            pass
+
+    try:
+        rc2, out2, err2 = run_git_cmd(["config", "--local", "user.email", clean_email], timeout=8)
+    except Exception:
+        _rollback_local_name()
+        raise
     if rc2 != 0:
+        _rollback_local_name()
         raise ValueError(err2 or out2 or "Failed to set git user.email.")
     return {"ok": True, "user_name": clean_name, "user_email": clean_email}
 

@@ -16,13 +16,14 @@
 
 ## 3. 绑定或修改远程仓库
 - 点击面板右上角的 **绑定远程** / **修改远程**，填入 SSH 或 HTTPS 地址（如 `git@github.com:user/repo.git`）。
-- 面板顶部会展示当前 `origin` 地址以及当前仓库生效的 `user.name <user.email>`，方便在推送前核对身份。
+- 面板顶部会展示当前 `origin` 地址以及当前仓库生效的 `user.name <user.email>`，点击作者信息旁的 **铅笔图标** 即可随时修改当前项目的提交身份。
 
 ## 4. 多账号（GitHub / Gitee 等）配置建议
-如果需要为不同项目使用不同的 Git 账号，建议在对应项目根目录单独设置局部身份（不会影响全局配置）：
-- 在命令面板运行：
-  - `/run git config user.name "你的用户名"`
-  - `/run git config user.email "你的邮箱"`
+如果需要为不同项目使用不同的 Git 账号，可直接为当前仓库单独设置局部提交身份（仅写入 `git config --local`，不会影响其他项目及全局配置）：
+- 在 Git 面板顶部点击当前作者姓名/邮箱旁的 **铅笔图标**，修改 `user.name` 与 `user.email` 并保存即可；修改后不会影响远程仓库地址或 SSH 推送认证。
+- 也可在命令面板手动执行：
+  - `/run git config --local user.name "你的用户名"`
+  - `/run git config --local user.email "你的邮箱"`
 - 若使用多把 SSH Key，可在 `~/.ssh/config` 中配置不同 `Host` 别名，再通过「修改远程」将远程地址改为对应别名（例如 `git@github-work:user/repo.git`）。
 
 ## 5. 常见排查

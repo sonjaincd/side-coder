@@ -2,6 +2,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import side_server
 
@@ -60,6 +61,45 @@ class TestGitIntegration(unittest.TestCase):
         tracked = set(ls_files.splitlines())
         self.assertIn("gamma.py", tracked)
         self.assertNotIn("beta.py", tracked)
+
+    def test_set_identity_rolls_back_existing_local_name_on_email_failure(self):
+        real_run_git_cmd = side_server.run_git_cmd
+
+        def fake_run_git_cmd(args, timeout=25, strip=True):
+            if args[:3] == ["config", "--local", "user.email"]:
+                return 1, "", "simulated email write failure"
+            return real_run_git_cmd(args, timeout=timeout, strip=strip)
+
+        with mock.patch.object(side_server, "run_git_cmd", side_effect=fake_run_git_cmd):
+            with self.assertRaisesRegex(ValueError, "simulated email write failure"):
+                side_server.git_set_identity("New Name", "new@example.com")
+
+        rc_name, local_name, _ = real_run_git_cmd(["config", "--local", "--get", "user.name"])
+        rc_email, local_email, _ = real_run_git_cmd(["config", "--local", "--get", "user.email"])
+        self.assertEqual(rc_name, 0)
+        self.assertEqual(local_name, "Test User")
+        self.assertEqual(rc_email, 0)
+        self.assertEqual(local_email, "test@example.com")
+
+    def test_set_identity_unsets_local_name_when_inherited_on_email_failure(self):
+        real_run_git_cmd = side_server.run_git_cmd
+        real_run_git_cmd(["config", "--local", "--unset", "user.name"])
+        real_run_git_cmd(["config", "--local", "--unset", "user.email"])
+
+        rc_before, _, _ = real_run_git_cmd(["config", "--local", "--get", "user.name"])
+        self.assertNotEqual(rc_before, 0)
+
+        def fake_run_git_cmd(args, timeout=25, strip=True):
+            if args[:3] == ["config", "--local", "user.email"]:
+                return 1, "", "simulated email write failure"
+            return real_run_git_cmd(args, timeout=timeout, strip=strip)
+
+        with mock.patch.object(side_server, "run_git_cmd", side_effect=fake_run_git_cmd):
+            with self.assertRaisesRegex(ValueError, "simulated email write failure"):
+                side_server.git_set_identity("New Name", "new@example.com")
+
+        rc_after, _, _ = real_run_git_cmd(["config", "--local", "--get", "user.name"])
+        self.assertNotEqual(rc_after, 0)
 
 
 if __name__ == "__main__":

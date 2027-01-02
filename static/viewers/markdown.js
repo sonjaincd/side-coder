@@ -12,7 +12,11 @@ function ensureStyles() {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       font-size: 14.5px;
       line-height: 1.72;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow-x: hidden;
       word-break: break-word;
+      overflow-wrap: anywhere;
     }
     .sc-md-viewer h1, .sc-md-viewer h2, .sc-md-viewer h3,
     .sc-md-viewer h4, .sc-md-viewer h5, .sc-md-viewer h6 {
@@ -48,6 +52,8 @@ function ensureStyles() {
       border-radius: 4px;
       background: #252526;
       color: #e6c07b;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .sc-md-viewer pre {
       margin: 0.85em 0;
@@ -55,6 +61,8 @@ function ensureStyles() {
       border-radius: 6px;
       background: #121212;
       border: 1px solid #2b2b2b;
+      max-width: 100%;
+      box-sizing: border-box;
       overflow-x: auto;
     }
     .sc-md-viewer pre code {
@@ -63,11 +71,19 @@ function ensureStyles() {
       color: #d4d4d4;
       font-size: 13px;
       line-height: 1.55;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    .sc-md-table-wrap {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      margin: 0.9em 0;
     }
     .sc-md-viewer table {
       width: 100%;
       border-collapse: collapse;
-      margin: 0.9em 0;
+      margin: 0;
       font-size: 13.5px;
     }
     .sc-md-viewer th, .sc-md-viewer td {
@@ -441,7 +457,7 @@ function markdownToHtml(md, baseFile, slugCounts = new Map()) {
           return `<td${aligns[idx] ? ` style="text-align:${aligns[idx]}"` : ''}>${renderInline(val, baseFile)}</td>`;
         }).join('') + '</tr>')
         .join('');
-      out.push(`<table><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table>`);
+      out.push(`<div class="sc-md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`);
       continue;
     }
 

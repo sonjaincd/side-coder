@@ -3582,6 +3582,10 @@ async function openGitModal() {
     }
 
     window.__LAST_GIT_REMOTE_URL__ = data.remote_url || '';
+    window.__LAST_GIT_IDENTITY__ = {
+      name: data.user_name || '',
+      email: data.user_email || '',
+    };
     const remoteTag = data.has_remote
       ? `<span class="muted">${escapeHtml(t('gitRemoteLabel', { remotes: data.remotes.join(', ') }))}</span>`
       : `<span class="muted">${escapeHtml(t('gitNoRemote'))}</span>`;
@@ -3589,10 +3593,19 @@ async function openGitModal() {
     const detailParts = [];
     if (data.remote_url) detailParts.push('<span style="display:inline-flex; align-items:center; gap:4px;">' + TREE_ICONS.link + '<span>' + escapeHtml(data.remote_url) + '</span></span>');
     const author = [data.user_name, data.user_email ? '<' + data.user_email + '>' : ''].filter(Boolean).join(' ');
-    if (author) detailParts.push('<span style="display:inline-flex; align-items:center; gap:4px;">' + TREE_ICONS.user + '<span>' + escapeHtml(author) + '</span></span>');
-    const detailRow = detailParts.length
-      ? '<div class="muted" style="width:100%; font-family:Consolas,monospace; font-size:12px; word-break:break-all; margin-top:2px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' + detailParts.join('') + '</div>'
-      : '';
+    const authorDisplay = author || t('gitIdentityUnset');
+    detailParts.push(
+      '<span class="git-identity-wrap">' +
+      TREE_ICONS.user +
+      '<span id="git-identity-text">' + escapeHtml(authorDisplay) + '</span>' +
+      '<button type="button" class="git-identity-edit-btn" onclick="configureGitIdentity()" title="' + escapeHtml(t('gitIdentityEditTip')) + '" aria-label="' + escapeHtml(t('gitIdentityEditTip')) + '">' + TREE_ICONS.edit + '</button>' +
+      '</span>'
+    );
+    const detailRow =
+      '<div class="muted" style="width:100%; font-family:Consolas,monospace; font-size:12px; word-break:break-all; margin-top:2px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+      detailParts.join('') +
+      '</div>' +
+      '<div id="git-identity-editor-slot" style="width:100%;"></div>';
     metaEl.innerHTML =
       '<span class="git-branch">⎇ ' + escapeHtml(data.branch) + '</span>' +
       remoteTag +
@@ -3602,7 +3615,7 @@ async function openGitModal() {
     const guardBars = [];
     if (!data.user_name || !data.user_email) {
       guardBars.push(
-        `<div class="git-guard-bar">` +
+        `<div class="git-guard-bar" data-git-guard="identity">` +
         `<span>${escapeHtml(t('gitGuardNoIdentity'))}</span>` +
         `<button class="secondary" onclick="configureGitIdentity()">${escapeHtml(t('gitGuardSetIdentityBtn'))}</button>` +
         `</div>`
@@ -3689,26 +3702,120 @@ async function fixGitIgnore() {
   }
 }
 
-async function configureGitIdentity() {
-  const name = prompt(t('gitIdentityNamePrompt'), '');
-  if (name === null || !name.trim()) return;
-  const email = prompt(t('gitIdentityEmailPrompt'), '');
-  if (email === null || !email.trim()) return;
+function closeGitIdentityEditor() {
+  const slot = document.getElementById('git-identity-editor-slot');
+  if (slot) slot.innerHTML = '';
+}
+
+function configureGitIdentity() {
+  const slot = document.getElementById('git-identity-editor-slot');
+  if (!slot) return;
+  if (slot.querySelector('.git-identity-editor')) {
+    const existingName = document.getElementById('git-identity-name-input');
+    if (existingName) {
+      existingName.focus();
+      existingName.select();
+    }
+    return;
+  }
+  const cur = window.__LAST_GIT_IDENTITY__ || { name: '', email: '' };
+  slot.innerHTML =
+    '<div class="git-identity-editor">' +
+      '<div class="git-identity-fields">' +
+        '<input id="git-identity-name-input" class="git-input" type="text" placeholder="' + escapeHtml(t('gitIdentityNamePlaceholder')) + '" />' +
+        '<input id="git-identity-email-input" class="git-input" type="email" placeholder="' + escapeHtml(t('gitIdentityEmailPlaceholder')) + '" />' +
+      '</div>' +
+      '<div class="git-identity-foot">' +
+        '<span class="git-identity-hint">' + escapeHtml(t('gitIdentityLocalHint')) + '</span>' +
+        '<div class="git-identity-actions">' +
+          '<button type="button" class="secondary" onclick="closeGitIdentityEditor()">' + escapeHtml(t('btnCancel')) + '</button>' +
+          '<button type="button" id="git-identity-save-btn" onclick="saveGitIdentityInline()">' + escapeHtml(t('gitIdentitySaveBtn')) + '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  const nameInput = document.getElementById('git-identity-name-input');
+  const emailInput = document.getElementById('git-identity-email-input');
+  if (nameInput) nameInput.value = cur.name || '';
+  if (emailInput) emailInput.value = cur.email || '';
+
+  const onKeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      saveGitIdentityInline();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeGitIdentityEditor();
+    }
+  };
+  if (nameInput) {
+    nameInput.addEventListener('keydown', onKeydown);
+    nameInput.focus();
+    nameInput.select();
+  }
+  if (emailInput) {
+    emailInput.addEventListener('keydown', onKeydown);
+  }
+}
+
+async function saveGitIdentityInline() {
+  const nameInput = document.getElementById('git-identity-name-input');
+  const emailInput = document.getElementById('git-identity-email-input');
+  const saveBtn = document.getElementById('git-identity-save-btn');
+  if (!nameInput || !emailInput) return;
+
+  const name = nameInput.value.trim();
+  const email = emailInput.value.trim();
+  if (!name || !email) {
+    showToast(t('gitIdentityRequired'), 'warn');
+    if (!name) nameInput.focus();
+    else emailInput.focus();
+    return;
+  }
+
+  const origText = saveBtn ? saveBtn.textContent : '';
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = t('gitIdentitySaving');
+  }
+  nameInput.disabled = true;
+  emailInput.disabled = true;
+
   try {
     const res = await fetch('/api/git/identity', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim(), email: email.trim() }),
+      body: JSON.stringify({ name, email }),
     });
     const data = await res.json();
     if (data.error) {
       showToast(t('gitErrToast', { err: data.error }), 'error');
       return;
     }
-    showToast(t('gitIdentitySaved', { name: data.user_name }), 'success');
-    await openGitModal();
+    const nextName = data.user_name || name;
+    const nextEmail = data.user_email || email;
+    window.__LAST_GIT_IDENTITY__ = { name: nextName, email: nextEmail };
+
+    const textEl = document.getElementById('git-identity-text');
+    if (textEl) {
+      textEl.textContent = `${nextName} <${nextEmail}>`;
+    }
+    const guardEl = document.querySelector('#git-status-box [data-git-guard="identity"]');
+    if (guardEl) guardEl.remove();
+
+    closeGitIdentityEditor();
+    showToast(t('gitIdentitySaved', { name: nextName }), 'success');
   } catch (e) {
     showToast(t('gitErrToast', { err: e.message }), 'error');
+  } finally {
+    if (saveBtn && document.body.contains(saveBtn)) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origText;
+    }
+    if (document.body.contains(nameInput)) nameInput.disabled = false;
+    if (document.body.contains(emailInput)) emailInput.disabled = false;
   }
 }
 
