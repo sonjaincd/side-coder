@@ -86,6 +86,12 @@
         </div>
         <pre class="proto-body" id="proto-recent-body" style="white-space:pre-wrap;"></pre>
       </div>
+      <div class="proto-card" id="proto-dev-ports-card" style="display:none;">
+        <div class="proto-head">
+          <span><strong>DEV PORTS</strong></span>
+        </div>
+        <pre class="proto-body" id="proto-dev-ports-body" style="white-space:pre-wrap;"></pre>
+      </div>
     </div>
     <div class="workspace-layer" id="workspace-layer">
       <div id="dup-tab-banner" style="display:none; margin:10px 16px 0; padding:8px 12px; border-radius:6px; border:1px solid rgba(227,179,65,0.55); background:rgba(210,153,34,0.14); color:#e3b341; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; flex-shrink:0;">
@@ -447,6 +453,19 @@
       <input type="text" id="cmd-input" class="cmd-input" data-i18n-placeholder="cmdPlaceholder" placeholder="输入命令，如 /list、/help、/select static/（Enter 执行，Esc 关闭）" autocomplete="off" />
     </div>
     <div id="cmd-output" class="cmd-output"></div>
+  </div>
+</div>
+
+<!-- 快捷键速查弹窗 -->
+<div class="modal-mask" id="shortcuts-modal" onclick="if (event.target === this) closeModal('shortcuts-modal')">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-head">
+      <span id="shortcuts-modal-title">快捷键速查</span>
+      <button type="button" class="secondary" data-i18n="btnClose" onclick="closeModal('shortcuts-modal')">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div id="shortcuts-list" class="shortcuts-list"></div>
+    </div>
   </div>
 </div>
 

@@ -75,6 +75,9 @@ DEFAULT_REGISTRY: dict = {
 HUB_DEFAULT_PORT = 49999
 PORT_RANGE_START = 50000
 PORT_RANGE_END = 65000
+DEV_PORT_FORBIDDEN_MIN = 49999
+DEV_PORT_RECOMMENDED_START = 18000
+DEV_PORT_RECOMMENDED_END = 18999
 MAX_FILE_SIZE = 512 * 1024  # 512KB，防止误点二进制大文件卡死页面
 
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
@@ -2380,6 +2383,95 @@ def _dev_log_reader(proc: subprocess.Popen):
                 _DEV_STATE["exit_code"] = rc
 
 
+def _extract_dev_ports(cmd: str, url: str) -> list[int]:
+    ports: list[int] = []
+    seen: set[int] = set()
+
+    def _add(raw_val: str | int | None):
+        if raw_val is None:
+            return
+        try:
+            p = int(raw_val)
+        except (TypeError, ValueError):
+            return
+        if 1 <= p <= 65535 and p not in seen:
+            seen.add(p)
+            ports.append(p)
+
+    clean_url = str(url or "").strip()
+    if clean_url:
+        try:
+            parsed = urlparse(clean_url if "://" in clean_url else f"http://{clean_url}")
+            if parsed.port:
+                _add(parsed.port)
+        except Exception:
+            pass
+        for m in re.finditer(r":(\d{2,5})(?:[/\s?#]|$)", clean_url):
+            _add(m.group(1))
+
+    clean_cmd = str(cmd or "").strip()
+    if clean_cmd:
+        cmd_patterns = [
+            r"""(?:--port|-p)(?:\s+|=)["']?(?:(?:\d{1,3}\.){3}\d{1,3}:|localhost:)?(\d{2,5})(?::\d{1,5})?["']?(?=\s|$)""",
+            r"""\bPORT=["']?(\d{2,5})["']?(?=\s|$)""",
+            r"""(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d{2,5})(?::\d{1,5})?(?=\s|["'/]|$)""",
+            r"""\bhttp\.server\s+["']?(\d{2,5})["']?(?=\s|$)""",
+            r"""\brunserver\s+["']?(?:(?:\d{1,3}\.){3}\d{1,3}:|localhost:)?(\d{2,5})["']?(?=\s|$)""",
+        ]
+        for pat in cmd_patterns:
+            for m in re.finditer(pat, clean_cmd, flags=re.IGNORECASE):
+                _add(m.group(1))
+    return ports
+
+
+def get_dev_ports_summary() -> dict:
+    registry = load_registry()
+    occupied: list[dict] = []
+    occupied_ports: set[int] = set()
+    seen_pairs: set[tuple[int, str]] = set()
+    visited_roots: set[Path] = set()
+
+    def _collect(name: str, root_path: Path | None):
+        if root_path is None or not root_path.is_dir():
+            return
+        resolved = root_path.resolve()
+        if resolved in visited_roots:
+            return
+        visited_roots.add(resolved)
+        cfg = load_project_config(resolved)
+        cmd_val = str(cfg.get("dev_server_cmd", "") or "").strip()
+        url_val = str(cfg.get("dev_server_url", "") or "").strip()
+        if not cmd_val and not url_val:
+            return
+        for p in _extract_dev_ports(cmd_val, url_val):
+            occupied_ports.add(p)
+            pair = (p, name)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                occupied.append({"port": p, "project": name})
+
+    for name, info in sorted(registry.items()):
+        if not isinstance(info, dict):
+            continue
+        _collect(name, resolve_registry_root(str(info.get("root", ""))))
+
+    _collect(PROJECT_NAME, ROOT_DIR)
+    occupied.sort(key=lambda item: (item["port"], item["project"]))
+
+    next_recommended = None
+    for candidate in range(DEV_PORT_RECOMMENDED_START, DEV_PORT_RECOMMENDED_END + 1):
+        if candidate not in occupied_ports and is_port_free(candidate, "127.0.0.1"):
+            next_recommended = candidate
+            break
+
+    return {
+        "occupied": occupied,
+        "forbidden_from": DEV_PORT_FORBIDDEN_MIN,
+        "recommended_range": [DEV_PORT_RECOMMENDED_START, DEV_PORT_RECOMMENDED_END],
+        "next_recommended": next_recommended,
+    }
+
+
 def get_dev_server_status() -> dict:
     cfg = load_project_config()
     with _DEV_LOCK:
@@ -2858,7 +2950,12 @@ class CodeDeskHandler(BaseHTTPRequestHandler):
                 "dev_server_pin_hub": dev_status["pin_hub"],
                 "dev_server_running": dev_status["running"],
                 "recent_changes": get_recent_changes(),
+                "dev_ports": get_dev_ports_summary(),
             })
+            return
+
+        if parsed.path == "/api/dev/ports":
+            self._send_json(get_dev_ports_summary())
             return
 
         if parsed.path == "/api/recent-changes":

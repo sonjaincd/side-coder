@@ -81,6 +81,7 @@ let metaInfo = {
   dev_server_pin_hub: false,
   dev_server_running: false,
   recent_changes: [],
+  dev_ports: null,
 };
 
 function applyProjectTheme() {
@@ -129,6 +130,10 @@ async function syncProjectThemeFromMeta() {
       metaInfo.recent_changes = latest.recent_changes;
       renderRecentChangesBox();
     }
+    if (latest.dev_ports && typeof latest.dev_ports === 'object') {
+      metaInfo.dev_ports = latest.dev_ports;
+      renderDevPortsBox();
+    }
     if (latest.project_version) {
       metaInfo.project_version = latest.project_version;
     }
@@ -159,6 +164,7 @@ async function syncProjectThemeFromMeta() {
       applyReadOnlyUi();
       updateAutoTestBtn();
       renderProtocolBox();
+      renderDevPortsBox();
       renderFileList();
       renderProjectTree();
       renderCodeView();
@@ -207,6 +213,7 @@ async function init() {
   });
   renderProtocolBox();
   renderRecentChangesBox();
+  renderDevPortsBox();
   renderLangBanner();
   initDuplicateTabGuard();
   await refreshFiles();
@@ -447,6 +454,45 @@ function renderRecentChangesBox() {
   bodyEl.textContent = lines.join('\n');
   if (statsEl) statsEl.textContent = `(${items.length})`;
   card.style.display = '';
+}
+
+function renderDevPortsBox() {
+  const card = document.getElementById('proto-dev-ports-card');
+  const bodyEl = document.getElementById('proto-dev-ports-body');
+  if (!card || !bodyEl) return;
+  const dp = metaInfo.dev_ports;
+  if (!dp || typeof dp !== 'object') {
+    card.style.display = 'none';
+    bodyEl.textContent = '';
+    return;
+  }
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  const occupied = Array.isArray(dp.occupied) ? dp.occupied : [];
+  const occText = occupied.length
+    ? occupied.map(it => `${it.port}(${it.project})`).join(', ')
+    : (isEn ? 'None' : '无');
+  const forbid = dp.forbidden_from ?? 49999;
+  const range = Array.isArray(dp.recommended_range) && dp.recommended_range.length === 2
+    ? dp.recommended_range
+    : [18000, 18999];
+  const nextVal = dp.next_recommended;
+  const line = isEn
+    ? `Occupied: ${occText} · Forbidden: >=${forbid} · Recommended range: ${range[0]}-${range[1]}${nextVal ? ` (next available: ${nextVal})` : ''}`
+    : `已占用 ${occText} · 禁用 >=${forbid} · 推荐号段 ${range[0]}-${range[1]}${nextVal ? `（下一个可用如 ${nextVal}）` : ''}`;
+  bodyEl.textContent = line;
+  card.style.display = '';
+}
+
+async function refreshDevPortsSummary() {
+  try {
+    const res = await fetch('/api/dev/ports');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && typeof data === 'object' && !data.error) {
+      metaInfo.dev_ports = data;
+      renderDevPortsBox();
+    }
+  } catch (e) {}
 }
 
 async function copyRecentChangesAll() {
@@ -1044,6 +1090,7 @@ async function onSettingsLangChange(target) {
     applyReadOnlyUi();
     updateAutoTestBtn();
     renderProtocolBox();
+    renderDevPortsBox();
     renderLangBanner();
     renderDupTabBanner();
     renderFileList();
@@ -1460,6 +1507,9 @@ function toggleProtoPeek(forceState = null) {
   if (!mainEl) return;
   const next = forceState === null ? !mainEl.classList.contains('proto-peek') : Boolean(forceState);
   mainEl.classList.toggle('proto-peek', next);
+  if (next && document.activeElement && document.activeElement.matches && document.activeElement.matches('textarea.code-editor')) {
+    document.activeElement.blur();
+  }
   const closeBtn = document.getElementById('proto-peek-close-btn');
   if (closeBtn) {
     closeBtn.style.display = next ? '' : 'none';
@@ -2336,7 +2386,7 @@ async function renderCodeView(options = {}) {
             <div class="code-header-actions">
               ${readBtnHtml}
               <button class="btn-save-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnSaveInline'))}</button>
-              <button class="secondary btn-cancel-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnCancel'))}</button>
+              <button class="secondary btn-cancel-inline" data-file="${escapeHtml(f)}">${escapeHtml(t('btnCancelInline'))}</button>
               ${closeBtnHtml}
             </div>
           </div>
@@ -2348,7 +2398,7 @@ async function renderCodeView(options = {}) {
         ? '<div class="code-header-actions">' + closeBtnHtml + '</div>'
         : (isReadOnly()
           ? '<div class="code-header-actions">' + readBtnHtml + closeBtnHtml + '</div>'
-          : '<div class="code-header-actions">' + readBtnHtml + '<button class="secondary btn-edit-inline" data-file="' + escapeHtml(f) + '">' + escapeHtml(t('btnEdit')) + '</button>' + closeBtnHtml + '</div>');
+          : '<div class="code-header-actions">' + readBtnHtml + '<button class="secondary btn-edit-inline" data-file="' + escapeHtml(f) + '" title="' + escapeHtml(t('tipEditInline')) + '">' + escapeHtml(t('btnEdit')) + '</button>' + closeBtnHtml + '</div>');
       if (isReading && (isMarkdownFile(f) || isHtml) && !data.error) {
         const mountIdx = viewerMounts.length;
         viewerMounts.push({
@@ -2564,22 +2614,11 @@ function bindInlineEditEvents(view) {
   });
 
   view.querySelectorAll('.btn-edit-inline').forEach(btn => {
-    btn.onclick = async () => {
-      editingFiles.add(btn.dataset.file);
-      await renderCodeView();
-      const ta = view.querySelector(`textarea.code-editor[data-file="${CSS.escape(btn.dataset.file)}"]`);
-      if (ta) ta.focus();
-    };
+    btn.onclick = () => enterInlineEdit(btn.dataset.file);
   });
 
   view.querySelectorAll('.btn-cancel-inline').forEach(btn => {
-    btn.onclick = async () => {
-      const f = btn.dataset.file;
-      if (editDrafts.has(f) && !confirm(t('discardCancelEditConfirm', { file: f }))) return;
-      editDrafts.delete(f);
-      editingFiles.delete(f);
-      await renderCodeView();
-    };
+    btn.onclick = () => cancelInlineEdit(btn.dataset.file);
   });
 
   view.querySelectorAll('.btn-save-inline').forEach(btn => {
@@ -2604,6 +2643,7 @@ function bindInlineEditEvents(view) {
     ta.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        if (document.querySelector('main.proto-peek')) return;
         saveInlineEdit(ta.dataset.file);
         return;
       }
@@ -2618,6 +2658,24 @@ function bindInlineEditEvents(view) {
       }
     });
   });
+}
+
+async function enterInlineEdit(filePath) {
+  if (!filePath || isReadOnly() || isBinaryImageFile(filePath)) return;
+  if (document.querySelector('main.proto-peek')) return;
+  if (!selectedFiles.includes(filePath)) return;
+  editingFiles.add(filePath);
+  await renderCodeView();
+  const ta = document.querySelector(`textarea.code-editor[data-file="${CSS.escape(filePath)}"]`);
+  if (ta) ta.focus();
+}
+
+async function cancelInlineEdit(filePath) {
+  if (!filePath || !editingFiles.has(filePath)) return;
+  if (editDrafts.has(filePath) && !confirm(t('discardCancelEditConfirm', { file: filePath }))) return;
+  editDrafts.delete(filePath);
+  editingFiles.delete(filePath);
+  await renderCodeView();
 }
 
 async function saveInlineEdit(filePath) {
@@ -4573,6 +4631,7 @@ async function saveDevConfig(silent = false) {
       return false;
     }
     renderDevModalState(data, false);
+    refreshDevPortsSummary();
     if (!silent) showToast(t('devCfgSaved'), 'success');
     return true;
   } catch (e) {
@@ -4600,6 +4659,7 @@ async function startDevServerAction() {
       return;
     }
     renderDevModalState(data, true);
+    refreshDevPortsSummary();
     showToast(t('devStarted'), 'success', url ? { label: t('devBtnOpen'), onClick: () => openDevUrl() } : null);
   } catch (e) {
     showToast(t('reqErr', { err: e.message }), 'error');
@@ -4744,6 +4804,7 @@ function renderCmdHelp() {
     ['/export', t('cmdExportDesc')],
     ['/git', t('cmdGitDesc')],
     ['/help [topic]', t('cmdHelpDesc')],
+    ['/keys', getLang() === 'en' ? 'Show keyboard shortcuts (?)' : '查看快捷键速查表（快捷键 ?）'],
     ['/lang [zh|en|auto]', t('cmdLangDesc')],
     ['/list', t('cmdListDesc')],
     ['/load <name>', t('cmdLoadDesc')],
@@ -4770,7 +4831,8 @@ function renderCmdHelp() {
     </div>
   `;
   }).join('');
-  return rows + `<div class="muted" style="padding:8px 10px 2px; border-top:1px solid #333; margin-top:6px;">${escapeHtml(t('cmdShortcutsHint'))}</div>`;
+  const hintKey = isReadOnly() ? 'cmdShortcutsHintReadonly' : 'cmdShortcutsHint';
+  return rows + `<div class="muted" style="padding:8px 10px 2px; border-top:1px solid #333; margin-top:6px;">${escapeHtml(t(hintKey))}</div>`;
 }
 
 function pickCmd(cmd) {
@@ -4795,6 +4857,62 @@ function setCmdActiveIndex(idx) {
   const target = items[cmdActiveIndex];
   target.classList.add('active');
   target.scrollIntoView({ block: 'nearest' });
+}
+
+function openShortcutsModal() {
+  const modal = document.getElementById('shortcuts-modal');
+  const titleEl = document.getElementById('shortcuts-modal-title');
+  const listEl = document.getElementById('shortcuts-list');
+  if (!modal || !listEl) return;
+  const isEn = typeof getLang === 'function' && getLang() === 'en';
+  const ro = isReadOnly();
+  if (titleEl) {
+    titleEl.textContent = isEn ? 'Keyboard Shortcuts' : '快捷键速查';
+  }
+  const items = [
+    {
+      keys: [['Ctrl', 'K'], ['Ctrl', '/']],
+      desc: isEn ? 'Open Command Palette' : '呼出命令面板',
+    },
+    {
+      keys: [['Ctrl', 'V']],
+      desc: ro
+        ? (isEn ? 'Auto-select files from clipboard (outside inputs)' : '空白处粘贴自动勾选文件')
+        : (isEn ? 'Preview patch or auto-select files (outside inputs)' : '空白处粘贴预览补丁 / 自动勾选文件'),
+    },
+  ];
+  if (!ro) {
+    items.push(
+      {
+        keys: [['E']],
+        desc: isEn ? 'Edit active file inline' : '进入当前激活文件的行内编辑',
+      },
+      {
+        keys: [['Ctrl', 'S']],
+        desc: isEn ? 'Save inline edit (in editor)' : '保存行内编辑（编辑态）',
+      }
+    );
+  }
+  items.push(
+    {
+      keys: [['Esc']],
+      desc: ro
+        ? (isEn ? 'Close active modal / exit protocol peek' : '关闭弹窗 / 退出协议预览')
+        : (isEn ? 'Close modal / cancel inline edit' : '关闭弹窗 / 取消行内编辑'),
+    },
+    {
+      keys: [['?']],
+      desc: isEn ? 'Toggle this shortcuts sheet' : '打开 / 关闭快捷键速查表',
+    }
+  );
+  const renderCombo = (combo) => combo.map(k => `<kbd class="kbd-pill">${escapeHtml(k)}</kbd>`).join('<span class="kbd-sep">+</span>');
+  const orLabel = isEn ? 'or' : '或';
+  listEl.innerHTML = items.map(item => {
+    const keysHtml = item.keys.map(renderCombo).join(`<span class="kbd-sep">${orLabel}</span>`);
+    return `<div class="shortcut-row"><span class="shortcut-desc">${escapeHtml(item.desc)}</span><span class="shortcut-keys">${keysHtml}</span></div>`;
+  }).join('');
+  closeOpenModals(['shortcuts-modal']);
+  modal.classList.add('open');
 }
 
 function openCmdPalette(prefill = '/') {
@@ -4836,6 +4954,12 @@ async function runCmdPalette(raw) {
       return;
     }
     out.innerHTML = renderCmdHelp();
+    return;
+  }
+
+  if (cmd === '/keys' || cmd === '/shortcuts' || cmd === 'keys') {
+    closeModal('cmd-modal');
+    openShortcutsModal();
     return;
   }
 
@@ -5125,6 +5249,10 @@ async function runCmdPalette(raw) {
 const cmdInputEl = document.getElementById('cmd-input');
 cmdInputEl.addEventListener('input', () => {
   setCmdActiveIndex(-1);
+  const out = document.getElementById('cmd-output');
+  if (out && out.querySelector('.warn-box, .err-box')) {
+    out.innerHTML = renderCmdHelp();
+  }
 });
 cmdInputEl.addEventListener('keydown', (e) => {
   const items = document.querySelectorAll('#cmd-output .cmd-item');
@@ -5156,10 +5284,26 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const loadingMask = document.getElementById('loading-mask');
     if (loadingMask && loadingMask.classList.contains('open')) return;
-    document.querySelectorAll('.modal-mask.open').forEach(m => {
-      if (m.id) closeModal(m.id);
-      else m.classList.remove('open');
-    });
+    const openModals = document.querySelectorAll('.modal-mask.open');
+    if (openModals.length > 0) {
+      openModals.forEach(m => {
+        if (m.id) closeModal(m.id);
+        else m.classList.remove('open');
+      });
+      toggleProtoPeek(false);
+      stopDevLogPolling();
+      return;
+    }
+    const mainEl = document.querySelector('main');
+    if (mainEl && mainEl.classList.contains('proto-peek')) {
+      toggleProtoPeek(false);
+      return;
+    }
+    if (activeTabFile && editingFiles.has(activeTabFile)) {
+      e.preventDefault();
+      cancelInlineEdit(activeTabFile);
+      return;
+    }
     toggleProtoPeek(false);
     stopDevLogPolling();
     return;
@@ -5172,6 +5316,36 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === '/') {
     e.preventDefault();
     openCmdPalette('/');
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+      return;
+    }
+    if (document.querySelector('.modal-mask.open')) return;
+    if (document.querySelector('main.proto-peek')) return;
+    if (!activeTabFile || isReadOnly() || editingFiles.has(activeTabFile)) return;
+    const activeEditBtn = document.querySelector(`.code-block.active-pane .btn-edit-inline[data-file="${CSS.escape(activeTabFile)}"]`);
+    if (!activeEditBtn) return;
+    e.preventDefault();
+    enterInlineEdit(activeTabFile);
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+      return;
+    }
+    const shortcutsModal = document.getElementById('shortcuts-modal');
+    if (shortcutsModal && shortcutsModal.classList.contains('open')) {
+      e.preventDefault();
+      closeModal('shortcuts-modal');
+      return;
+    }
+    if (document.querySelector('.modal-mask.open')) return;
+    e.preventDefault();
+    openShortcutsModal();
   }
 });
 

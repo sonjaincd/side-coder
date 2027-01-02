@@ -15,7 +15,8 @@
   <a href="#demo">Demo</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="https://github.com/sonjaincd/side-coder/releases/latest">Download</a> ·
-  <a href="#中文说明">中文说明</a>
+  <a href="#中文说明">中文说明</a> ·
+  <a href="https://sonjaincd.github.io/side-coder-devblog/">开发吐槽本 (Dev Blog in Chinese)</a>
 </p>
 
 ## Demo
@@ -159,3 +160,9 @@ python side_server.py --hub --stop          # 停止 Hub
 
 - 详细说明：[命令手册](helps/commands.md) · [Git 指南](helps/git.md) · [常驻服务](helps/server.md) · [AI 协作协议](docs/ai-protocol.md)
 - 运行回归测试：`python -m unittest discover -s tests -v`
+
+### [Side Coder 开发吐槽本](https://sonjaincd.github.io/side-coder-devblog/)
+
+Gemini 写代码，Codex 找 Bug，我负责在两个 AI 之间复制粘贴。至于 Side Coder 当初是为了解决什么问题来着？
+
+从[前言](https://sonjaincd.github.io/side-coder-devblog/posts/01.html)读起，或者直接看看[我们是怎么调查第一颗 Star 的](https://sonjaincd.github.io/side-coder-devblog/posts/03.html)。
